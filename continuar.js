@@ -5935,13 +5935,10 @@ async function main(contextoInjetado, configInjetado) {
       throw new Error("PDF do comprovante nao foi gerado; nao e possivel seguir para a verificacao.");
     }
 
-    // ===== 9) FLUXO WHATSAPP =====
-    console.log("\n=== FLUXO WHATSAPP BUSINESS ===");
+    // ===== 9) VERIFICACAO (pular criacao do WhatsApp; ir direto a Ver detalhes) =====
     await fbPage.bringToFront();
+    await ativarAba(fbPage);
     await aguardar(fbPage, 1500);
-    await executarFluxoWhatsApp(fbPage);
-
-    // ===== 10) VERIFICACAO =====
     console.log("\n=== INICIANDO VERIFICACAO ===");
     console.log("[INFO] CNPJ: " + cnpjFormatado);
     console.log("[INFO] PDF: " + resultadoReceita.pdfPath);
