@@ -4169,7 +4169,7 @@ async function avancarDaEtapaTelefone(page, opcoes = {}) {
   const TENTATIVAS = 6;
   const trocar = !!opcoes.trocarNumero;
 
-  // Guarda o número que já está no campo (primeira passagem: não alterar)
+  // Guarda o número que já está no campo
   const campoInicial = await localizarCampoTelefoneFormulario(page).catch(() => null);
 
   let numeroOriginal = "";
@@ -4179,7 +4179,19 @@ async function avancarDaEtapaTelefone(page, opcoes = {}) {
     console.log("[INFO] Número já presente no formulário:", numeroOriginal || "(vazio)");
   }
 
-  // Só troca o número na segunda passagem (cola o já capturado, sem DDI)
+  // Se temos número virtual capturado (ESTADO.numeroAtual) e o campo não bate com ele,
+  // aplica o número virtual (sem DDI) já na primeira passagem
+  const numeroVirtualSemDDI = ESTADO.numeroAtual ? removerDDI(ESTADO.numeroAtual) : "";
+  const deveAplicarVirtual = numeroVirtualSemDDI && numeroOriginal !== numeroVirtualSemDDI;
+
+  if (deveAplicarVirtual) {
+    console.log("[INFO] Aplicando número virtual capturado na primeira passagem:", numeroVirtualSemDDI);
+    await trocarNumeroNoPasso5(page);
+    // Atualiza numeroOriginal após a troca
+    numeroOriginal = numeroVirtualSemDDI;
+  }
+
+  // Segunda passagem: força a troca se solicitado
   if (trocar) {
     await trocarNumeroNoPasso5(page);
   }
