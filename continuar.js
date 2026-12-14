@@ -424,7 +424,7 @@ async function ativarAba(page) {
     if (info && info.windowId) {
       await client.send("Browser.setWindowBounds", {
         windowId: info.windowId,
-        bounds: { windowState: "normal" },
+        bounds: { windowState: "maximized" },
       }).catch(() => {});
     }
 
@@ -2676,11 +2676,15 @@ async function clicarConsultarAteSumir(page, cnpjFormatado) {
   }
 
   if (!btnInicial) {
-    console.log("[INFO] Botão não apareceu. Resolva o captcha/hCaptcha na janela do navegador e clique em Continuar.");
-    await pausar("Resolva o captcha/hCaptcha na janela do navegador e clique em Continuar.");
-  } else if (!(await esperarTokenCaptcha(page, 15000))) {
-    console.log("[INFO] Token ainda não gerado. Resolva o captcha/hCaptcha na janela do navegador e clique em Continuar.");
-    await pausar("Resolva o captcha/hCaptcha na janela do navegador e clique em Continuar.");
+    console.log("[INFO] Botão Consultar ainda não apareceu. Aguardando até 5 min para você resolver o captcha/hCaptcha no navegador...");
+    const limiteBtn = Date.now() + 300000;
+    while (Date.now() < limiteBtn && !(await localizarBotaoConsultar(page))) {
+      await aguardar(page, 2000);
+    }
+    btnInicial = await localizarBotaoConsultar(page);
+    if (!btnInicial) console.log("[WARN] Botão Consultar não apareceu em 5 min. Seguindo mesmo assim.");
+  } else if (!(await esperarTokenCaptcha(page, 300000))) {
+    console.log("[INFO] Token não gerado em 5 min. Seguindo mesmo assim.");
   }
 
   for (let rodada = 1; rodada <= MAX_RODADAS_CLIQUE; rodada++) {
@@ -2703,8 +2707,12 @@ async function clicarConsultarAteSumir(page, cnpjFormatado) {
     let token = await esperarTokenCaptcha(page, 120000);
 
     if (!token) {
-      console.log("[WARN] Sem token de captcha nesta rodada. Pedindo resolução manual.");
-      await pausar("Resolva o captcha/hCaptcha na janela do navegador e clique em Continuar.");
+      console.log("[WARN] Sem token de captcha nesta rodada. Aguardando até 5 min para você resolver no navegador...");
+      token = await esperarTokenCaptcha(page, 300000);
+      if (!token) {
+        console.log("[WARN] Sem token após 5 min. Tentando novamente na próxima rodada.");
+        continue;
+      }
       continue;
     }
 
