@@ -4612,6 +4612,13 @@ async function executarPasso5Ao18(page, cnpjFormatado, pdfProvider, opcoes = {})
 
   const pdfPath = await pdfProvider();
 
+  // PDF gerado (a aba da Receita pode ter ficado na frente): voltar para a aba do Facebook visivel
+  console.log("[INFO] Voltando para a aba do Facebook (verificacao) para selecionar o documento...");
+  await ativarAba(page);
+  await page.bringToFront().catch(() => {});
+  await aguardar(page, 800);
+
+
   await selecionarDocumentoEEnviarPDF(page, pdfPath);
 
   // DESAFIO HUMANO / VERIFY (SE APARECER)
