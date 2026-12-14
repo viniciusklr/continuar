@@ -4576,21 +4576,6 @@ async function executarPasso5Ao18(page, cnpjFormatado, pdfProvider, opcoes = {})
   await tratarRecaptchaVerify(page);
 
   // ==========================================
-  // ETAPA 18 - ENVIAR DOCUMENTO PDF (primeiro, antes do SMS)
-  // ==========================================
-
-  console.log("\n==========================================");
-  console.log("[ETAPA 18] SELECIONAR DOCUMENTO E ENVIAR PDF");
-  console.log("==========================================");
-
-  const pdfPath = await pdfProvider();
-
-  await selecionarDocumentoEEnviarPDF(page, pdfPath);
-
-  // DESAFIO HUMANO / VERIFY (SE APARECER)
-  await tratarRecaptchaVerify(page);
-
-  // ==========================================
   // ETAPA 16 - MENSAGEM DE TEXTO SMS
   // ==========================================
 
@@ -4613,6 +4598,21 @@ async function executarPasso5Ao18(page, cnpjFormatado, pdfProvider, opcoes = {})
   // ==========================================
 
   await clicarBotaoAvancarGordinho(page, "BOTÃO GORDINHO AVANÇAR FINAL", 3000);
+
+  // DESAFIO HUMANO / VERIFY (SE APARECER)
+  await tratarRecaptchaVerify(page);
+
+  // ==========================================
+  // ETAPA 18 - SELECIONAR DOCUMENTO E ENVIAR PDF
+  // ==========================================
+
+  console.log("\n==========================================");
+  console.log("[ETAPA 18] SELECIONAR DOCUMENTO E ENVIAR PDF");
+  console.log("==========================================");
+
+  const pdfPath = await pdfProvider();
+
+  await selecionarDocumentoEEnviarPDF(page, pdfPath);
 
   // DESAFIO HUMANO / VERIFY (SE APARECER)
   await tratarRecaptchaVerify(page);
