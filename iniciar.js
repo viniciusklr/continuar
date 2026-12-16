@@ -1488,18 +1488,37 @@ if (await todas.count().catch(() => 0) > 0 && await todas.isVisible().catch(() =
   return true;
 }
 
-// 2.3) Último recurso: clicar no nome da empresa atual no topo (abre o seletor)
-const seletorNome = page.locator('div[role="button"], a[role="button"], [aria-haspopup="true"]').filter({ hasText: /\S/ }).first();
-if (await seletorNome.count().catch(() => 0) > 0 && await seletorNome.isVisible().catch(() => false)) {
-  console.log("[INFO] Tentando abrir o seletor pelo botão do topo...");
-  await clicarLocator(seletorNome, "Botão do topo (seletor de empresa)");
-  await aguardar(page, 3000);
-  return true;
+// 2.3) Fallback controlado: tenta achar o seletor de empresa por aria-label/texto conhecido
+// Só clica se o botão parecer o seletor de troca de conta/empresa (aria-label contém "conta" ou "empresa" ou texto exato)
+const seletoresSeletor = [
+  'div[role="button"][aria-label*="conta" i]',
+  'div[role="button"][aria-label*="empresa" i]',
+  'div[role="button"][aria-label*="Account" i]',
+  'div[role="button"][aria-label*="Business" i]',
+  'div[role="button"]:has-text("Trocar de conta")',
+  'div[role="button"]:has-text("Mudar conta")',
+];
+
+let clicouSeletor = false;
+for (const sel of seletoresSeletor) {
+  const cand = page.locator(sel).first();
+  if (await cand.count().catch(() => 0) > 0 && await cand.isVisible().catch(() => false)) {
+    console.log("[INFO] Seletor de conta/empresa localizado por: " + sel);
+    await clicarLocator(cand, "Seletor de conta/empresa");
+    await aguardar(page, 3000);
+    clicouSeletor = true;
+    break;
+  }
 }
 
-console.log("[WARN] Elemento do menu não localizado por classes nem por texto.");
-await dumpEstado(page, "menu_nao_encontrado").catch(() => {});
-return false;
+if (!clicouSeletor) {
+  console.log("[WARN] Nenhum seletor de conta/empresa confiável encontrado. NÃO clicando em botões genéricos.");
+  console.log("[WARN] Elemento do menu não localizado por classes nem por textos conhecidos.");
+  await dumpEstado(page, "menu_nao_encontrado").catch(() => {});
+  return false;
+}
+
+return true;
 }
 
 // ==========================================
