@@ -1412,11 +1412,21 @@ console.log("\n[ETAPA 2] Procurando elemento do menu...");
 const seletorDestino =
   "div.x6s0dn4.x78zum5.x13fuv20.x18b5jzi.x1q0q8m5.x1t7ytsu.x178xt8z.x1lun4ml.xso031l.xpilrb4.xwebqov.x1x9jw1y.xrsgblv.xceihxd.xjwep3j.x1t39747.x1wcsgtt.x1pczhz8.x1gzqxud.xbsr9hj.xm7lytj.x1ykpatu.x1iwz3mf.x1kukv79";
 
-let destino = null;
+async function clicarLocator(loc, nome) {
+  await loc.scrollIntoViewIfNeeded().catch(() => {});
+  await aguardar(page, 300);
+  await loc.click({ force: true, timeout: 15000 }).catch(async () => {
+    const box = await loc.boundingBox().catch(() => null);
+    if (box) await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2).catch(() => {});
+  });
+  console.log("[SUCESSO] " + nome + " clicado!");
+}
 
+// 2.1) Seletor de classes atual (pode ter mudado)
+let destino = null;
 for (let tentativa = 1; tentativa <= 3; tentativa++) {
   const elementos = page.locator(seletorDestino);
-  const quantidade = await elementos.count();
+  const quantidade = await elementos.count().catch(() => 0);
   console.log("[INFO] Tentativa " + tentativa + " - elementos encontrados: " + quantidade);
 
   if (quantidade > 0) {
@@ -1430,32 +1440,66 @@ for (let tentativa = 1; tentativa <= 3; tentativa++) {
   }
 
   if (destino) break;
-
   await aguardar(page, 1000);
 }
 
-if (!destino) {
-  console.log("[WARN] Elemento do menu não apareceu após 3 tentativas.");
-  return false;
+if (destino) {
+  await aguardar(page, 500);
+  const boxDestino = await destino.boundingBox().catch(() => null);
+  if (boxDestino) {
+    await page.mouse.move(boxDestino.x + boxDestino.width / 2, boxDestino.y + boxDestino.height / 2);
+    await aguardar(page, 300);
+    console.log("[INFO] Executando clique no elemento...");
+    await page.mouse.click(boxDestino.x + boxDestino.width / 2, boxDestino.y + boxDestino.height / 2);
+    console.log("[INFO] Clique executado!");
+    await aguardar(page, 3000);
+    return true;
+  }
+  console.log("[WARN] Elemento do menu sem posição visível. Tentando pelo texto...");
+} else {
+  console.log("[WARN] Seletor de classes não achou o menu (0 elementos). Tentando pelos textos visíveis...");
 }
 
-await aguardar(page, 500);
-
-const boxDestino = await destino.boundingBox().catch(() => null);
-
-if (!boxDestino) {
-  console.log("[WARN] Elemento do menu encontrado, mas sem posição visível.");
-  return false;
+// 2.2) Fallback por texto: "Todas as ferramentas" -> "Configurações da empresa" (ou nome da empresa atual)
+const painel = page.getByText(/painel de controles/i).first();
+if (await painel.count().catch(() => 0) > 0 && await painel.isVisible().catch(() => false)) {
+  console.log("[INFO] Já está no Painel de controles.");
+  return true;
 }
 
-await page.mouse.move(boxDestino.x + boxDestino.width / 2, boxDestino.y + boxDestino.height / 2);
-await aguardar(page, 300);
-console.log("[INFO] Executando clique no elemento...");
-await page.mouse.click(boxDestino.x + boxDestino.width / 2, boxDestino.y + boxDestino.height / 2);
-console.log("[INFO] Clique executado!");
-await aguardar(page, 3000);
+const todas = page.getByText(/^todas as ferramentas$/i).first();
+if (await todas.count().catch(() => 0) > 0 && await todas.isVisible().catch(() => false)) {
+  await clicarLocator(todas, "Todas as ferramentas");
+  await aguardar(page, 3000);
 
-return true;
+  const alvosMenu = [
+    page.getByText(/configurações da empresa/i).first(),
+    page.getByText(/^empresas?$/i).first(),
+    page.getByText(/contas de anúncios/i).first(),
+  ];
+  for (const alvo of alvosMenu) {
+    if (await alvo.count().catch(() => 0) > 0 && await alvo.isVisible().catch(() => false)) {
+      await clicarLocator(alvo, "Item do menu (Todas as ferramentas)");
+      await aguardar(page, 3000);
+      return true;
+    }
+  }
+  console.log("[WARN] 'Todas as ferramentas' abriu, mas nenhum item conhecido foi achado.");
+  return true;
+}
+
+// 2.3) Último recurso: clicar no nome da empresa atual no topo (abre o seletor)
+const seletorNome = page.locator('div[role="button"], a[role="button"], [aria-haspopup="true"]').filter({ hasText: /\S/ }).first();
+if (await seletorNome.count().catch(() => 0) > 0 && await seletorNome.isVisible().catch(() => false)) {
+  console.log("[INFO] Tentando abrir o seletor pelo botão do topo...");
+  await clicarLocator(seletorNome, "Botão do topo (seletor de empresa)");
+  await aguardar(page, 3000);
+  return true;
+}
+
+console.log("[WARN] Elemento do menu não localizado por classes nem por texto.");
+await dumpEstado(page, "menu_nao_encontrado").catch(() => {});
+return false;
 }
 
 // ==========================================
@@ -1588,10 +1632,26 @@ async function abrirCriacaoPortfolio(page) {
 // 1) Botão Criar portfólio
 console.log("\n[ETAPA 3] Procurando botão Criar portfólio...");
 
-const btnCriarPortfolio = await aguardarElemento(page, SELETOR_BOTAO_CRIAR_PORTFOLIO, 5000);
+let btnCriarPortfolio = await aguardarElemento(page, SELETOR_BOTAO_CRIAR_PORTFOLIO, 5000);
+
+if (!btnCriarPortfolio) {
+  const porTexto = [
+    page.getByText(/criar portfólio/i).first(),
+    page.getByText(/criar novo portfólio/i).first(),
+    page.getByRole("button", { name: /criar portfólio/i }).first(),
+    page.locator('div[role="button"]').filter({ hasText: /criar portfólio/i }).first(),
+  ];
+  for (const cand of porTexto) {
+    if (await cand.count().catch(() => 0) > 0 && await cand.isVisible().catch(() => false)) {
+      btnCriarPortfolio = cand;
+      console.log("[INFO] Botão Criar portfólio localizado por texto.");
+      break;
+    }
+  }
+}
 
 if (btnCriarPortfolio) {
-  await btnCriarPortfolio.click();
+  await btnCriarPortfolio.click({ force: true, timeout: 15000 }).catch(() => {});
   console.log("[INFO] Botão Criar portfólio clicado!");
   await aguardar(page, 3000);
 } else {
@@ -1688,84 +1748,209 @@ if (menuOk) {
 console.log("\n[ETAPA 4] Preenchendo formulário...");
 await aguardar(fbPage, 3000);
 
-const inputNome = fbPage.locator('input[placeholder="Jasper\'s Market"]:visible').first();
+// Se o modal de criação não abriu, loga o estado da tela (ajuda a diagnosticar ETAPA 2/3).
+try {
+  const temModal = await modalCriacaoAberto(fbPage).catch(() => false);
+  if (!temModal) {
+    console.log("[WARN] Modal de criação não parece aberto (input Jasper não visível). Logando textos da tela...");
+    await dumpEstado(fbPage, "etapa4_sem_modal").catch(() => {});
+  }
+} catch (e) { /* segue */ }
+
 const nomeLimpo = limparNomeEmpresa(empresa.nomeEmpresa);
+const emailAleatorio = gerarAleatorio(8) + "@gmail.com";
+const nomeAleatorio1 = gerarAleatorio(8);
+const nomeAleatorio2 = gerarAleatorio(8);
 
-if (await inputNome.count() === 0) {
-  console.log("[WARN] Input com placeholder não encontrado, tentando fallback...");
-  const todosInputs = await fbPage.locator('input[type="text"]:visible').all();
-  if (todosInputs.length < 4) throw new Error("Não encontrou inputs suficientes (precisa de 4)");
+async function preencherPorRotulo(rotulos, valor, nomeCampo) {
+  const opcoes = [];
+  for (const r of rotulos) {
+    opcoes.push(fbPage.getByLabel(new RegExp(r, "i")).first());
+    opcoes.push(fbPage.getByPlaceholder(new RegExp(r, "i"), { exact: false }).first());
+  }
 
-  await todosInputs[0].fill(nomeLimpo);
-  await todosInputs[1].fill(gerarAleatorio(8));
-  await todosInputs[2].fill(gerarAleatorio(8));
-  await todosInputs[3].fill(gerarAleatorio(8) + "@gmail.com");
-  console.log("[INFO] Formulário preenchido via fallback global.");
-} else {
+  // Fallback: input associado ao texto do rótulo visível na tela
+  for (const opcao of opcoes) {
+    try {
+      const qtd = await opcao.count().catch(() => 0);
+      if (qtd > 0 && await opcao.isVisible().catch(() => false)) {
+        await opcao.scrollIntoViewIfNeeded().catch(() => {});
+        await opcao.fill(valor);
+        console.log("[INFO] " + nomeCampo + " preenchido: " + valor);
+        await aguardar(fbPage, 500);
+        return true;
+      }
+    } catch (e) {
+      console.log("[WARN] Falha ao preencher " + nomeCampo + " por rótulo: " + e.message);
+    }
+  }
+
+  // Fallback via JS: procura o rótulo e pega o input do mesmo container
+  try {
+    const marcado = await fbPage.evaluate((padroes) => {
+      const norm = (t) => (t || "").replace(/\s+/g, " ").trim().toLowerCase();
+      const alvos = padroes.map((p) => norm(p));
+      const elementos = Array.from(document.querySelectorAll("label, span, div"));
+      for (const el of elementos) {
+        const texto = norm(el.innerText || el.textContent || "");
+        if (!alvos.some((a) => texto === a || texto.startsWith(a))) continue;
+        let escopo = el;
+        for (let nivel = 0; nivel < 6 && escopo; nivel++) {
+          const inp = escopo.querySelector ? escopo.querySelector("input") : null;
+          if (inp && inp.offsetParent !== null) {
+            inp.setAttribute("data-facebot-alvo", "1");
+            return true;
+          }
+          escopo = escopo.parentElement;
+        }
+      }
+      return false;
+    }, rotulos);
+
+    if (marcado) {
+      const alvo = fbPage.locator('[data-facebot-alvo="1"]').first();
+      await alvo.fill(valor);
+      console.log("[INFO] " + nomeCampo + " preenchido (via rótulo/JS): " + valor);
+      await fbPage.evaluate(() => document.querySelector('[data-facebot-alvo="1"]')?.removeAttribute("data-facebot-alvo")).catch(() => {});
+      await aguardar(fbPage, 500);
+      return true;
+    }
+  } catch (e) {
+    console.log("[WARN] Fallback JS de " + nomeCampo + " falhou: " + e.message);
+  }
+
+  console.log("[WARN] Campo não localizado: " + nomeCampo + " (rotulos: " + rotulos.join(", ") + ")");
+  return false;
+}
+
+// 4.1) Nome da empresa (mantém o seletor atual e cai para o rótulo)
+const inputNome = fbPage.locator('input[placeholder="Jasper\'s Market"]:visible').first();
+let nomeOk = false;
+if (await inputNome.count().catch(() => 0) > 0 && await inputNome.isVisible().catch(() => false)) {
   await inputNome.fill(nomeLimpo);
   console.log("[INFO] 1. Nome preenchido: " + nomeLimpo);
-  await aguardar(fbPage, 500);
+  nomeOk = true;
+} else {
+  nomeOk = await preencherPorRotulo(["nome da empresa", "nome do portfólio", "nome comercial", "nome"], nomeLimpo, "1. Nome");
+}
+if (!nomeOk) throw new Error("Campo de nome da empresa não encontrado na ETAPA 4.");
 
-  const containerPai = inputNome.locator(
-    'xpath=ancestor::div[contains(@class, "x6s0dn4") and contains(@class, "x78zum5") and contains(@class, "x13fuv20")][1]'
-  );
-  const inputsContainer = containerPai.locator('input[type="text"]:visible');
-  const totalNoContainer = await inputsContainer.count();
+await aguardar(fbPage, 800);
 
-  if (totalNoContainer >= 4) {
-    await inputsContainer.nth(1).fill(gerarAleatorio(8));
-    await aguardar(fbPage, 500);
-    await inputsContainer.nth(2).fill(gerarAleatorio(8));
-    await aguardar(fbPage, 500);
-    await inputsContainer.nth(3).fill(gerarAleatorio(8) + "@gmail.com");
-    console.log("[INFO] Campos auxiliares preenchidos.");
-  } else {
-    console.log("[WARN] Poucos inputs no container, fallback global...");
-    const inputsArray = await fbPage.locator('input[type="text"]:visible').all();
-    let idxNome = -1;
-    for (let i = 0; i < inputsArray.length; i++) {
-      const ph = await inputsArray[i].getAttribute("placeholder").catch(() => "");
-      if (ph.includes("Jasper")) { idxNome = i; break; }
+// 4.2) Segundo campo (nome aleatório — "Seu nome" ou equivalente)
+await preencherPorRotulo(["seu nome", "nome completo", "primeiro nome", "nome"], nomeAleatorio1, "2. Seu nome");
+// 4.3) Terceiro campo (sobrenome aleatório)
+await preencherPorRotulo(["sobrenome", "segundo nome"], nomeAleatorio2, "3. Sobrenome");
+// 4.4) E-mail aleatório (campo de e-mail — o que faltava preencher)
+const emailOk = await preencherPorRotulo(["e-mail", "email", "endereço de e-mail"], emailAleatorio, "4. E-mail");
+if (!emailOk) {
+  console.log("[WARN] E-mail não localizado por rótulo. Tentando último input de texto visível...");
+  try {
+    const inputsTexto = fbPage.locator('input[type="text"]:visible');
+    const totalTexto = await inputsTexto.count().catch(() => 0);
+    if (totalTexto > 0) {
+      await inputsTexto.nth(totalTexto - 1).fill(emailAleatorio);
+      console.log("[INFO] 4. E-mail preenchido (último input): " + emailAleatorio);
     }
-    if (idxNome < 0 || idxNome + 3 >= inputsArray.length) {
-      console.log("[WARN] Não conseguiu achar os 3 inputs seguintes ao nome. Tentando campo \"Seu nome\"...");
-    } else {
-      await inputsArray[idxNome + 1].fill(gerarAleatorio(8));
-      await aguardar(fbPage, 500);
-      await inputsArray[idxNome + 2].fill(gerarAleatorio(8));
-      await aguardar(fbPage, 500);
-      await inputsArray[idxNome + 3].fill(gerarAleatorio(8) + "@gmail.com");
-      console.log("[INFO] Campos auxiliares preenchidos via fallback por índice.");
-      // skip the original fills below by setting a flag
+  } catch (e) {
+    console.log("[WARN] Fallback do e-mail falhou: " + e.message);
+  }
+}
+
+// 4.5) Fallback final por índice (garante os 4 campos se algo ainda faltar)
+try {
+  const inputsVisiveis = await fbPage.locator('input[type="text"]:visible').all();
+  if (inputsVisiveis.length >= 4) {
+    const valores = await Promise.all(inputsVisiveis.map(async (inp) => {
+      const v = await inp.inputValue().catch(() => "");
+      return (v || "").trim();
+    }));
+    const idxNome = valores.indexOf(nomeLimpo);
+    if (idxNome >= 0 && idxNome + 3 < valores.length) {
+      if (!valores[idxNome + 1]) await inputsVisiveis[idxNome + 1].fill(nomeAleatorio1).catch(() => {});
+      if (!valores[idxNome + 2]) await inputsVisiveis[idxNome + 2].fill(nomeAleatorio2).catch(() => {});
+      if (!valores[idxNome + 3]) await inputsVisiveis[idxNome + 3].fill(emailAleatorio).catch(() => {});
+      console.log("[INFO] Fallback por índice aplicado (se algum campo estava vazio).");
     }
-      }
+  }
+} catch (e) {
+  console.log("[WARN] Fallback por índice da ETAPA 4 falhou: " + e.message);
 }
 
 await aguardar(fbPage, 2000);
 
-// ETAPA 5 - criar e capturar ID
-console.log("\n[ETAPA 5] Aguardando botão Criar...");
-let btnCriar = await aguardarElemento(
-  fbPage,
-  'div[role="button"][data-surface*="business_portfolio_creation_modal_create_button"]',
-  30000
-);
+// ETAPA 5 - criar e capturar ID (o botão NÃO se chama apenas "Criar")
+console.log("\n[ETAPA 5] Aguardando botão de criar o portfólio...");
 
-if (!btnCriar) {
-  console.log("[WARN] Seletor principal não encontrou. Tentando pelo texto...");
-  const botoes = fbPage.locator('div[role="button"]:visible');
-  const quantidade = await botoes.count();
-  for (let i = 0; i < quantidade; i++) {
-    const candidato = botoes.nth(i);
-    const texto = await candidato.innerText().catch(() => "");
-    if (texto.trim() === "Criar" || texto.trim() === "Create") {
-      btnCriar = candidato;
-      break;
-    }
-  }
+async function rotuloVisivel(el) {
+  const txt = await el.innerText().catch(() => "");
+  return (txt || "").replace(/\s+/g, " ").trim();
 }
 
-if (!btnCriar) throw new Error("Botão Criar não encontrado.");
+async function localizarBotaoCriarPortfolio() {
+  // 1) Seletor principal (mantido)
+  let btn = await aguardarElemento(
+    fbPage,
+    'div[role="button"][data-surface*="business_portfolio_creation_modal_create_button"]',
+    5000
+  );
+  if (btn) return btn;
+
+  // 2) Rótulos reais possíveis do botão (Criar, Criar portfólio, Criar conta, Create...)
+  const rotulos = [/^criar portfólio$/i, /^criar conta$/i, /^criar negócio$/i, /^criar empresa$/i, /^criar$/i, /^create$/i, /criar portfólio/i, /criar conta/i];
+
+  for (const re of rotulos) {
+    const porTexto = fbPage.getByText(re).first();
+    if (await porTexto.count().catch(() => 0) > 0 && await porTexto.isVisible().catch(() => false)) {
+      // Sobe para o ancestral clicável (div/button role=button)
+      const clicavel = porTexto.locator('xpath=ancestor::*[@role="button" or self::button][1]').first();
+      if (await clicavel.count().catch(() => 0) > 0) return clicavel;
+      return porTexto;
+    }
+  }
+
+  // 3) Varredura de botões visíveis por texto
+  const botoes = fbPage.locator('div[role="button"]:visible, button:visible');
+  const quantidade = await botoes.count().catch(() => 0);
+  for (let i = 0; i < quantidade; i++) {
+    const candidato = botoes.nth(i);
+    const texto = await rotuloVisivel(candidato);
+    if (/criar/i.test(texto) || /^create$/i.test(texto)) return candidato;
+  }
+
+  // 4) Último recurso: botão habilitado na parte inferior do dialog/modal
+  const dialog = fbPage.locator('div[role="dialog"]').last();
+  if (await dialog.count().catch(() => 0) > 0) {
+    const botoesDialog = dialog.locator('div[role="button"], button');
+    const qtdDialog = await botoesDialog.count().catch(() => 0);
+    for (let i = qtdDialog - 1; i >= 0; i--) {
+      const candidato = botoesDialog.nth(i);
+      if (!(await candidato.isVisible().catch(() => false))) continue;
+      if (!(await elementoHabilitado(candidato).catch(() => false))) continue;
+      const texto = await rotuloVisivel(candidato);
+      console.log("[INFO] Botão do diálogo candidato: '" + texto + "'");
+      return candidato;
+    }
+  }
+
+  return null;
+}
+
+let btnCriar = null;
+const limiteBtn = Date.now() + 60000;
+while (Date.now() < limiteBtn && !btnCriar) {
+  btnCriar = await localizarBotaoCriarPortfolio();
+  if (!btnCriar) await aguardar(fbPage, 1000);
+}
+
+if (!btnCriar) {
+  await dumpEstado(fbPage, "sem_botao_criar").catch(() => {});
+  throw new Error("Botão de criar o portfólio não encontrado (nenhum rótulo Criar/Criar portfólio/Criar conta/Create).");
+}
+
+// Espera habilitar (sem exigir texto "Criar")
+const habilitou = await esperarElementoHabilitado(btnCriar, 30000).catch(() => false);
+if (!habilitou) console.log("[WARN] Botão de criar ainda parece desabilitado. Tentando clicar mesmo assim...");
 
 const respostaCriacaoPromise = fbPage.waitForResponse(
   (response) => {
@@ -1778,9 +1963,11 @@ const respostaCriacaoPromise = fbPage.waitForResponse(
 );
 respostaCriacaoPromise.catch(() => {});
 
-console.log("[INFO] Clicando no botão Criar...");
-await btnCriar.click();
-console.log("[INFO] Botão Criar acionado!");
+console.log("[INFO] Clicando no botão de criar o portfólio...");
+await clicarForcado(fbPage, btnCriar).catch(async () => {
+  await btnCriar.click({ force: true, timeout: 15000 }).catch(() => {});
+});
+console.log("[INFO] Botão de criar acionado!");
 
 // ==========================================
 // CHECAGEM IMEDIATA DE LIMITE DE NEGÓCIOS
@@ -1825,8 +2012,19 @@ if (!idPortfolioCriado) {
 console.log("[SUCESSO] ID DO PORTFÓLIO CRIADO: " + idPortfolioCriado);
 await aguardar(fbPage, 5000);
 
-// ETAPA 6 - fechar modal
-await fecharModalCriacao(fbPage);
+// ETAPA 6 - fechar modal (se ainda estiver aberto)
+await fecharModalCriacao(fbPage).catch(() => {});
+
+// ETAPA 6.1 - redirecionar para Informações da empresa com o ID criado
+console.log("[ETAPA 6.1] Redirecionando para business_info com o ID do portfólio...");
+try {
+  const urlInfo = "https://business.facebook.com/latest/settings/business_info?business_id=" + idPortfolioCriado;
+  await fbPage.goto(urlInfo, { waitUntil: "domcontentloaded", timeout: 60000 });
+  await aguardar(fbPage, 5000);
+  console.log("[INFO] URL atual:", fbPage.url());
+} catch (e) {
+  console.log("[WARN] Falha ao redirecionar para business_info: " + e.message);
+}
 
 return { fbPage, idPortfolioCriado, limiteAtingido: false };
 }
@@ -2621,515 +2819,6 @@ try {
   console.log("[ERRO] Falha na consulta da Receita: " + e.message);
   return { pdfPath: null, receitaPage };
 }
-}
-
-// ==========================================
-// ETAPA 17 - FLUXO WHATSAPP BUSINESS
-// ==========================================
-
-async function clicarSeAparecer(page, seletor, nome, tempoEspera = 10000) {
-console.log(`[INFO] Procurando: ${nome}`);
-
-try {
-  const elemento = page.locator(seletor).first();
-
-  await elemento.waitFor({
-    state: "visible",
-    timeout: tempoEspera,
-  });
-
-  console.log(`[INFO] ${nome} encontrado!`);
-
-  await elemento.click({
-    force: true,
-    timeout: 15000,
-    noWaitAfter: true,
-  });
-
-  console.log(`[SUCESSO] ${nome} clicado!`);
-
-  await aguardar(page, 1000);
-
-  return true;
-
-} catch (erro) {
-  console.log(`[AVISO] ${nome} não apareceu ou não foi clicado.`);
-  console.log(`[INFO] Motivo: ${erro.message}`);
-
-  return false;
-}
-}
-
-/**
-* Verifica por até `timeout` ms se o botão "Fechar" aparece; se aparecer, clica.
-* Retorna true se clicou, false se não apareceu no tempo.
-*/
-async function fecharSeAparecer(page, timeout = 5000) {
-const seletores = [
-  'div[role="button"]:has(div[data-sscoverage-ignore="true"]:text-is("Fechar"))',
-  'div[role="button"]:has(svg path[d^="M14.017"])',
-  'div[role="button"]:has(svg):has-text("Fechar")',
-  'div[role="button"][aria-label="Fechar"]',
-];
-
-const limite = Date.now() + timeout;
-
-while (Date.now() < limite) {
-  for (const seletor of seletores) {
-    const candidatos = page.locator(seletor);
-    const quantidade = await candidatos.count().catch(() => 0);
-
-    for (let i = quantidade - 1; i >= 0; i--) {
-      const candidato = candidatos.nth(i);
-      if (await candidato.isVisible().catch(() => false)) {
-        console.log("[INFO] Botão Fechar encontrado. Clicando...");
-
-        await candidato.click({ force: true, timeout: 15000, noWaitAfter: true }).catch(async () => {
-          const caixa = await candidato.boundingBox().catch(() => null);
-          if (caixa) {
-            await page.mouse.click(
-              caixa.x + caixa.width / 2,
-              caixa.y + caixa.height / 2
-            ).catch(() => {});
-          }
-        });
-
-        await aguardar(page, 2000);
-        return true;
-      }
-    }
-  }
-
-  await aguardar(page, 300);
-}
-
-return false;
-}
-
-async function aguardarBotaoHabilitado(page, texto, timeout = 60000) {
-console.log(`[INFO] Aguardando botão ${texto} ficar habilitado...`);
-
-const botao = page.getByRole("button", {
-  name: texto,
-  exact: true
-}).first();
-
-await botao.waitFor({
-  state: "visible",
-  timeout
-});
-
-const inicio = Date.now();
-
-while (Date.now() - inicio < timeout) {
-
-  const ariaDisabled = await botao.getAttribute("aria-disabled");
-  const ariaBusy = await botao.getAttribute("aria-busy");
-  const disabled = await botao.getAttribute("disabled");
-
-  const habilitado =
-    ariaDisabled !== "true" &&
-    ariaBusy !== "true" &&
-    disabled === null &&
-    await botao.isEnabled().catch(() => false);
-
-  if (habilitado) {
-
-    console.log(`[SUCESSO] Botão ${texto} habilitado!`);
-
-    return botao;
-  }
-
-  await aguardar(page, 300);
-}
-
-throw new Error(
-  `O botão ${texto} não ficou habilitado dentro do tempo esperado.`
-);
-}
-
-async function executarFluxoWhatsApp(page) {
-
-console.log("\n==========================================");
-console.log("[ETAPA 17] FLUXO WHATSAPP BUSINESS");
-console.log("==========================================");
-
-// ETAPA 17.0 - ACESSAR CONTAS DO WHATSAPP
-console.log("\n[ETAPA 17.0] Acessando Contas do WhatsApp...");
-
-const linkWhatsApp = page.locator(
-  'span[data-surface-wrapper="1"][data-surface*="WHATSAPP_BUSINESS_PRESENCE"] a[role="link"]'
-).first();
-
-console.log("[INFO] Procurando elemento WhatsApp...");
-
-await linkWhatsApp.waitFor({
-  state: "attached",
-  timeout: 30000,
-});
-
-console.log("[INFO] Elemento encontrado!");
-
-const enderecoWhatsApp = await linkWhatsApp.getAttribute("href");
-
-console.log("[INFO] Endereço:", enderecoWhatsApp);
-
-await linkWhatsApp.waitFor({
-  state: "visible",
-  timeout: 20000,
-});
-
-const urlWhatsAppValida =
-  !!enderecoWhatsApp &&
-  (
-    enderecoWhatsApp.includes("whatsapp_business_presence") ||
-    enderecoWhatsApp.includes("whatsapp_accounts")
-  );
-
-if (!urlWhatsAppValida) {
-  throw new Error(
-    "O link encontrado não corresponde às Contas do WhatsApp. URL: " + enderecoWhatsApp
-  );
-}
-
-console.log("[INFO] Executando navegação direta via href...");
-
-try {
-  await page.goto(enderecoWhatsApp, {
-    waitUntil: "domcontentloaded",
-    timeout: CONFIG.navigationTimeout,
-  });
-
-  console.log("[SUCESSO] Navegado para Contas do WhatsApp!");
-
-} catch (erro) {
-  console.log("[AVISO] page.goto falhou. Tentando clique normal...");
-
-  try {
-    await linkWhatsApp.click({
-      force: true,
-      timeout: 15000,
-      noWaitAfter: true,
-    });
-
-    console.log("[SUCESSO] Clique em Contas do WhatsApp!");
-
-  } catch (erro2) {
-    console.log("[AVISO] Clique normal não funcionou. Tentando JavaScript...");
-
-    await linkWhatsApp.evaluate(element => {
-      element.click();
-    });
-
-    console.log("[SUCESSO] Clique via JavaScript!");
-  }
-}
-
-// ETAPA 17.0.1 - AGUARDAR CARREGAMENTO
-console.log("\n[ETAPA 17.0.1] Aguardando carregamento...");
-await aguardar(page, 5000);
-console.log("[INFO] URL atual:", page.url());
-
-// ETAPA 17.0.2 - FECHAR (SE APARECER EM 5S)
-console.log(
-  "\n[ETAPA 17.0.2] Verificando botão Fechar por " +
-  (CONFIG.tempoFechar / 1000) +
-  "s..."
-);
-
-const fechou = await fecharSeAparecer(page, CONFIG.tempoFechar);
-
-if (fechou) {
-  console.log("[SUCESSO] Botão Fechar clicado!");
-  await aguardar(page, 2000);
-} else {
-  console.log("[INFO] Botão Fechar não apareceu em 5s. Seguindo para o Adicionar.");
-}
-
-// ETAPA 17.1 - ADICIONAR
-console.log("\n[ETAPA 17.1] Adicionar...");
-
-const adicionou = await clicarSeAparecer(
-  page,
-  'div[role="button"][data-surface*="add-asset-by-asset-type"]',
-  "Adicionar",
-  CONFIG.timeout
-);
-
-if (!adicionou) {
-  throw new Error("Botão Adicionar não foi clicado.");
-}
-
-// ETAPA 17.2 - CRIAR CONTA WHATSAPP
-console.log("\n[ETAPA 17.2] Criar conta do WhatsApp...");
-console.log("[INFO] Procurando texto do botão...");
-
-const textoCriar = page.getByText(
-  "Criar conta do WhatsApp",
-  { exact: true }
-).first();
-
-try {
-  await textoCriar.waitFor({
-    state: "visible",
-    timeout: 30000,
-  });
-
-  console.log("[INFO] Texto encontrado!");
-
-} catch (erro) {
-  console.log("[ERRO] Texto não encontrado!");
-  console.log("[INFO] Procurando pela descrição em inglês...");
-
-  const textoIngles = page.getByText(
-    "Create an account to connect to the WhatsApp Business Platform",
-    { exact: true }
-  ).first();
-
-  await textoIngles.waitFor({
-    state: "visible",
-    timeout: 15000,
-  });
-
-  console.log("[INFO] Descrição em inglês encontrada!");
-}
-
-const botaoCriar = page.locator(
-  'div.x6s0dn4.x78zum5.x1q0g3np.xozqiw3.x2lwn1j.xeuugli.x1iyjqo2.x8va1my.xjwep3j.x1t39747.x1wcsgtt.x1pczhz8.x1y1aw1k.xwib8y2.xmzvs34.xf159sx.x1qfufaz.x1w5wx5t.x1n2onr6.xo1l8bm.xbsr9hj.x1v911su'
-).filter({
-  hasText: "Criar conta do WhatsApp"
-}).first();
-
-console.log("[INFO] Procurando container completo...");
-
-await botaoCriar.waitFor({
-  state: "visible",
-  timeout: 15000,
-});
-
-console.log("[INFO] Container encontrado!");
-
-await botaoCriar.click({
-  force: true,
-  timeout: 15000,
-  noWaitAfter: true,
-});
-
-console.log("[SUCESSO] Clique em Criar conta executado!");
-
-await aguardar(page, 3000);
-console.log("[INFO] URL atual:", page.url());
-
-// ETAPA 17.3 - SELECIONAR OUTRO
-console.log("\n[ETAPA 17.3] Selecionando Outro...");
-console.log("[INFO] Procurando dropdown...");
-
-const dropdownOutro = page.locator('div[role="combobox"]').last();
-
-await dropdownOutro.waitFor({
-  state: "visible",
-  timeout: CONFIG.timeout,
-});
-
-console.log("[INFO] Dropdown encontrado!");
-
-const campoOutroHandle = await dropdownOutro.elementHandle();
-
-console.log("[INFO] Abrindo dropdown...");
-
-await dropdownOutro.click();
-await aguardar(page, 700);
-
-const listaId = await campoOutroHandle.getAttribute("aria-owns");
-
-if (!listaId) {
-  throw new Error("Lista de opções não identificada.");
-}
-
-console.log("[INFO] ID da lista:", listaId);
-
-const lista = page.locator(`#${listaId}`);
-
-await lista.waitFor({
-  state: "visible",
-  timeout: CONFIG.timeout,
-});
-
-console.log("[INFO] Lista aberta!");
-
-const opcaoOutro = lista.locator('[role="option"]').filter({
-  hasText: /^Outro$/,
-}).first();
-
-let encontrado = false;
-
-console.log("[INFO] Procurando opção Outro...");
-
-for (let i = 0; i < 100; i++) {
-
-  if (
-    await opcaoOutro.count() > 0 &&
-    await opcaoOutro.isVisible().catch(() => false)
-  ) {
-    encontrado = true;
-    break;
-  }
-
-  await lista.evaluate(el => {
-    el.scrollTop += 300;
-  });
-
-  await aguardar(page, 150);
-}
-
-if (!encontrado) {
-  throw new Error("Opção Outro não encontrada na lista.");
-}
-
-console.log("[INFO] Opção Outro encontrada!");
-
-await opcaoOutro.click();
-await aguardar(page, 1200);
-await campoOutroHandle.dispose();
-
-console.log("[SUCESSO] Outro selecionado!");
-
-// ETAPA 17.4 - PRIMEIRO CONTINUAR
-console.log("\n[ETAPA 17.4] Primeiro Continuar...");
-
-const continuar1 = await aguardarBotaoHabilitado(page, "Continuar");
-
-await continuar1.click({
-  force: true,
-  timeout: 15000
-});
-
-console.log("[SUCESSO] Primeiro Continuar clicado!");
-
-// ETAPA 17.5 - SELECIONAR NÚMERO VIRTUAL
-console.log("\n[ETAPA 17.5] Selecionando Usar somente um nome de exibição...");
-
-const textoNomeExibicao = page.getByText(
-  "Usar somente um nome de exibição",
-  { exact: true }
-).first();
-
-await textoNomeExibicao.waitFor({
-  state: "visible",
-  timeout: CONFIG.timeout,
-});
-
-console.log("[INFO] Texto encontrado!");
-
-const containerNomeExibicao = textoNomeExibicao.locator("xpath=../..");
-
-await containerNomeExibicao.waitFor({
-  state: "visible",
-  timeout: 15000,
-});
-
-console.log("[INFO] Container localizado!");
-
-await containerNomeExibicao.scrollIntoViewIfNeeded();
-
-await containerNomeExibicao.click({
-  force: true,
-  timeout: 15000,
-  noWaitAfter: true,
-});
-
-console.log("[SUCESSO] Usar somente um nome de exibição selecionado!");
-
-await aguardar(page, 1500);
-
-// ETAPA 17.6 - SEGUNDO CONTINUAR
-console.log("\n[ETAPA 17.6] Segundo Continuar...");
-
-const continuar2 = await aguardarBotaoHabilitado(page, "Continuar");
-
-await continuar2.click({
-  force: true,
-  timeout: 15000
-});
-
-console.log("[SUCESSO] Segundo Continuar clicado!");
-
-// ETAPA 17.7 - AGUARDAR CONCLUIR
-console.log("\n[ETAPA 17.7] Aguardando Concluir...");
-
-const botaoConcluir = await aguardarBotaoHabilitado(page, "Concluir", 60000);
-
-console.log("[INFO] Botão Concluir habilitado!");
-
-// ETAPA 17.8 - ESPERAR 2 SEGUNDOS
-console.log("\n[ETAPA 17.8] Aguardando 2 segundos...");
-await aguardar(page, 2000);
-
-// ETAPA 17.9 - CLICAR CONCLUIR
-console.log("\n[ETAPA 17.9] Clicando em Concluir...");
-
-await botaoConcluir.click({
-  force: true,
-  timeout: 15000
-});
-
-console.log("[SUCESSO] Botão Concluir clicado!");
-
-await aguardar(page, 3000);
-console.log("[INFO] URL atual:", page.url());
-
-// ETAPA 17.10 - CLICAR EM FECHAR
-console.log("\n[ETAPA 17.10] Procurando botão Fechar...");
-
-const textoFechar = page.getByText(
-  "Fechar",
-  { exact: true }
-).last();
-
-await textoFechar.waitFor({
-  state: "visible",
-  timeout: CONFIG.timeout,
-});
-
-console.log("[INFO] Texto Fechar encontrado!");
-
-const botaoFechar = textoFechar.locator('xpath=ancestor::*[@role="button"][1]');
-
-await botaoFechar.waitFor({
-  state: "visible",
-  timeout: 20000,
-});
-
-console.log("[INFO] Container do botão encontrado!");
-
-await botaoFechar.scrollIntoViewIfNeeded();
-await aguardar(page, 500);
-
-console.log("[INFO] Verificando se o botão está habilitado...");
-
-const ariaDisabledFechar = await botaoFechar.getAttribute("aria-disabled");
-const disabledFechar = await botaoFechar.getAttribute("disabled");
-
-if (ariaDisabledFechar === "true" || disabledFechar !== null) {
-  throw new Error("Botão Fechar está desabilitado.");
-}
-
-console.log("[INFO] Botão habilitado!");
-
-await botaoFechar.click({
-  force: true,
-  timeout: 15000,
-  noWaitAfter: true,
-});
-
-console.log("[SUCESSO] Botão Fechar clicado!");
-
-await aguardar(page, 1500);
-console.log("[INFO] URL atual:", page.url());
-
-console.log("\n==========================================");
-console.log("[SUCESSO] FLUXO WHATSAPP EXECUTADO!");
-console.log("==========================================");
 }
 
 // ==========================================
@@ -4939,12 +4628,12 @@ return ddd;
 }
 
 // ==========================================
-// NOVA ETAPA: CRIAR CONTA DE ANÚNCIOS APÓS WHATSAPP
+// NOVA ETAPA: CRIAR CONTA DE ANÚNCIOS
 // ==========================================
 
 async function criarContaAnuncios(page) {
 console.log("\n==========================================");
-console.log("[NOVA ETAPA] CRIAR CONTA DE ANÚNCIOS");
+console.log("[ETAPA] CRIAR CONTA DE ANÚNCIOS");
 console.log("==========================================");
 
 // 1) Aguardar 3 segundos
@@ -5917,7 +5606,7 @@ async function validarToken() {
 async function main() {
 await validarToken();
 
-console.log("=== FLUXO COMPLETO EM LOOP: OPORTUNIDADOS -> PORTFÓLIO -> NÚMERO -> BM -> RECEITA -> WHATSAPP -> VERIFICAÇÃO ===");
+console.log("=== FLUXO COMPLETO EM LOOP: OPORTUNIDADOS -> PORTFÓLIO -> NÚMERO -> BM -> RECEITA -> CONTA DE ANÚNCIOS -> VERIFICAÇÃO ===");
 console.log("O loop só encerra quando aparecer: \"Limite atingido para o número de negócios\".\n");
 console.log("CDP Endpoint: " + CONFIG.cdpEndpoint);
 console.log("Chrome precisa estar rodando com: --remote-debugging-port=9222\n");
@@ -6137,14 +5826,11 @@ while (true) {
 
     salvarEmpresaUsada(empresaEncontrada.nomeEmpresa, empresaEncontrada.cnpj);
 
-    // ===== ETAPA 17: FLUXO WHATSAPP =====
-    console.log("\n[ETAPA 17.0.0] Seguindo para o fluxo WhatsApp...");
+    // ===== ETAPA: CRIAR CONTA DE ANÚNCIOS =====
+    console.log("\n[ETAPA] Criando conta de anúncios...");
     await fbPage.bringToFront().catch(() => {});
     await aguardar(fbPage, 1500);
 
-    await executarFluxoWhatsApp(fbPage);
-
-    // ===== NOVA ETAPA: CRIAR CONTA DE ANÚNCIOS =====
     await criarContaAnuncios(fbPage);
 
     console.log("\n==========================================");
@@ -6152,7 +5838,7 @@ while (true) {
     console.log("==========================================");
     console.log("[INFO] Número comercial:", numeroComercial);
     console.log("[INFO] DDD utilizado:", dados.ddd);
-    console.log("[INFO] CNPJ consultado:", cnpjFormatado);
+    console.log("[INFO] CNPJ consultado:", formatarCnpj(empresaEncontrada.cnpj));
 
     falhasConsecutivas = 0;
 
