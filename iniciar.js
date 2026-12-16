@@ -450,14 +450,16 @@ function gerarNomeHumano() {
   return { primeiro: nome, sobrenome, nomeCompleto: nome + " " + sobrenome };
 }
 
-function gerarEmailHumano(nomeObj) {
+function gerarEmailHumano() {
+  // Email simples: 8 chars aleatórios (letras + números) + domínio aleatório
+  const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
+  let base = "";
+  for (let i = 0; i < 8; i++) {
+    base += chars.charAt(Math.floor(Math.random() * chars.length));
+  }
   const dominios = ["gmail.com", "outlook.com", "hotmail.com", "yahoo.com.br"];
   const dominio = dominios[Math.floor(Math.random() * dominios.length)];
-  const sobrenome = nomeObj.sobrenome || nomeObj.sobrenome1;
-  const base = (nomeObj.primeiro + "." + sobrenome).toLowerCase()
-    .normalize("NFD").replace(/[̀-ͯ]/g, "");
-  const sufixo = Math.floor(Math.random() * 999) + 1;
-  return base + sufixo + "@" + dominio;
+  return base + "@" + dominio;
 }
 
 async function aguardarElemento(page, seletor, timeout = 30000) {
@@ -1820,8 +1822,7 @@ try {
 const nomeLimpo = limparNomeEmpresa(empresa.nomeEmpresa);
 
 // Só o e-mail aleatório é usado (nome/sobrenome da pessoa são pulados)
-const nomeHumano = gerarNomeHumano();
-const emailAleatorio = gerarEmailHumano(nomeHumano);
+const emailAleatorio = gerarEmailHumano();
 
 async function preencherPorRotulo(rotulos, valor, nomeCampo) {
   const opcoes = [];
