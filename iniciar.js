@@ -2395,18 +2395,28 @@ await aguardar(page, 800);
 
 console.log("\n[ETAPA 11] Selecionando Brasil...");
 
+// Replica exato do criar.js que funciona
 const dropdownPais = page.locator('div[role="combobox"][aria-invalid="true"]').last();
 await dropdownPais.waitFor({ state: "visible", timeout: CONFIG.timeout });
 
 const campoPaisHandle = await dropdownPais.elementHandle();
 await dropdownPais.click();
-await aguardar(page, 700);
+await aguardar(page, 1500); // AUMENTADO de 700 para 1500ms para dar tempo do aria-owns aparecer
 
 const listaId = await campoPaisHandle.getAttribute("aria-owns");
-if (!listaId) throw new Error("Lista de países não identificada.");
+console.log("[DEBUG] aria-owns do dropdown:", listaId);
+if (!listaId) {
+  // Tenta clicar de novo e esperar mais
+  await dropdownPais.click();
+  await aguardar(page, 1500);
+  const listaId2 = await campoPaisHandle.getAttribute("aria-owns");
+  console.log("[DEBUG] aria-owns segunda tentativa:", listaId2);
+  if (!listaId2) throw new Error("Lista de países não identificada (aria-owns vazio).");
+}
+const listaIdFinal = listaId || (await campoPaisHandle.getAttribute("aria-owns"));
 
-const lista = page.locator("#" + listaId);
-await lista.waitFor({ state: "visible" });
+const lista = page.locator("#" + listaIdFinal);
+await lista.waitFor({ state: "visible", timeout: 15000 });
 
 const opcaoBrasil = lista.locator('[role="option"]').filter({ hasText: /^Brasil$/ }).first();
 
@@ -2420,7 +2430,10 @@ for (let i = 0; i < 100; i++) {
   await aguardar(page, 150);
 }
 
-if (!encontrado) throw new Error("Brasil não encontrado na lista.");
+if (!encontrado) {
+  await dumpEstado(page, "etapa11_brasil_nao_achado").catch(() => {});
+  throw new Error("Brasil não encontrado na lista.");
+}
 
 await opcaoBrasil.click();
 await aguardar(page, 1200);
