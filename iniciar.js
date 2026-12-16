@@ -1830,16 +1830,27 @@ async function preencherPorRotulo(rotulos, valor, nomeCampo) {
     opcoes.push(fbPage.getByPlaceholder(new RegExp(r, "i"), { exact: false }).first());
   }
 
-  // Fallback: input associado ao texto do rótulo visível na tela
+  // Fallback: input associado ao rótulo visível — limpa e substitui mesmo se já vier preenchido
   for (let i = 0; i < opcoes.length; i++) {
     const opcao = opcoes[i];
     try {
       const qtd = await opcao.count().catch(() => 0);
       if (qtd > 0 && await opcao.isVisible().catch(() => false)) {
         const box = await opcao.boundingBox().catch(() => null);
+        const antes = (await opcao.inputValue().catch(() => "")).trim();
         await opcao.scrollIntoViewIfNeeded().catch(() => {});
-        await opcao.fill(valor);
-        console.log("[INFO] " + nomeCampo + " preenchido: " + valor + (box ? " (x=" + Math.round(box.x) + ",y=" + Math.round(box.y) + ")" : ""));
+        await opcao.click({ force: true, timeout: 15000 }).catch(() => {});
+        await aguardar(fbPage, 300);
+        await opcao.fill("").catch(() => {});
+        await opcao.fill(valor).catch(async () => {
+          await opcao.type(valor, { delay: 40 }).catch(() => {});
+        });
+        const depois = (await opcao.inputValue().catch(() => "")).trim();
+        console.log("[INFO] " + nomeCampo + " preenchido: '" + antes + "' -> '" + depois + "'" + (box ? " (x=" + Math.round(box.x) + ",y=" + Math.round(box.y) + ")" : ""));
+        if (depois !== valor) {
+          console.log("[WARN] Conferência do campo " + nomeCampo + " difere (esperado: " + valor + ")");
+          continue;
+        }
         await aguardar(fbPage, 500);
         return true;
       }
@@ -1886,32 +1897,68 @@ async function preencherPorRotulo(rotulos, valor, nomeCampo) {
   return false;
 }
 
-// Busca específica: encontra input visível APÓS o campo da empresa (pela posição y)
+// Busca específica: encontra o PRIMEIRO input visível ABAIXO do campo da empresa (pela posição y)
+// Substitui o valor mesmo se já estiver preenchido (o campo "Seu nome" vem com o nome da conta logada)
 async function preencherAposEmpresa(valor, nomeCampo) {
   try {
     const inputs = await fbPage.locator('input[type="text"]:visible').all();
     let empresaY = -1;
-    for (const inp of inputs) {
-      const v = await inp.inputValue().catch(() => "");
+    let empresaIdx = -1;
+    for (let i = 0; i < inputs.length; i++) {
+      const v = await inputs[i].inputValue().catch(() => "");
       if (v.trim() === nomeLimpo.trim()) {
-        const box = await inp.boundingBox().catch(() => null);
+        const box = await inputs[i].boundingBox().catch(() => null);
         if (box) empresaY = box.y;
+        empresaIdx = i;
         break;
       }
     }
     if (empresaY >= 0) {
-      for (const inp of inputs) {
+      let melhor = null;
+      let melhorDist = Infinity;
+      for (let i = 0; i < inputs.length; i++) {
+        if (i === empresaIdx) continue;
+        const inp = inputs[i];
         const box = await inp.boundingBox().catch(() => null);
-        if (box && box.y > empresaY + 10) {
-          const v = await inp.inputValue().catch(() => "");
-          if (!v.trim()) {
-            await inp.fill(valor);
-            console.log("[INFO] " + nomeCampo + " preenchido (abaixo da empresa): " + valor);
-            await aguardar(fbPage, 500);
-            return true;
-          }
+        if (!box || box.y <= empresaY + 5) continue;
+        const dist = box.y - empresaY;
+        if (dist < melhorDist) {
+          melhorDist = dist;
+          melhor = inp;
         }
       }
+      if (melhor) {
+        const antes = (await melhor.inputValue().catch(() => "")).trim();
+        console.log("[INFO] " + nomeCampo + ": valor atual '" + antes + "'" + (antes && antes !== valor ? " -> substituindo pelo nome humano" : ""));
+        await melhor.click({ force: true, timeout: 15000 }).catch(() => {});
+        await aguardar(fbPage, 300);
+        await melhor.fill("").catch(() => {});
+        // fill direto; se não pegar, digita (React às vezes ignora fill em campo pré-preenchido)
+        await melhor.fill(valor).catch(async () => {
+          await melhor.type(valor, { delay: 40 }).catch(() => {});
+        });
+        const depois = (await melhor.inputValue().catch(() => "")).trim();
+        if (depois !== valor) {
+          console.log("[WARN] Valor conferido difere do desejado: '" + depois + "' (esperado: " + valor + ")");
+          // Última tentativa: Ctrl+A + digitar
+          try {
+            await melhor.click({ force: true, timeout: 15000 });
+            await fbPage.keyboard.press("Control+A");
+            await fbPage.keyboard.type(valor, { delay: 40 });
+          } catch (e2) {
+            console.log("[WARN] Tentativa final de digitação falhou: " + e2.message);
+          }
+          const depois2 = (await melhor.inputValue().catch(() => "")).trim();
+          console.log("[INFO] Conferência final do nome: '" + depois2 + "'");
+          if (depois2 !== valor) return false;
+        } else {
+          console.log("[INFO] " + nomeCampo + " preenchido (abaixo da empresa): " + valor);
+        }
+        await aguardar(fbPage, 500);
+        return true;
+      }
+    } else {
+      console.log("[WARN] Campo da empresa não localizado por valor; não dá para usar busca posicional.");
     }
   } catch (e) {
     console.log("[WARN] Fallback posicional falhou: " + e.message);
@@ -1941,18 +1988,32 @@ if (!preenchidoNome) {
   preenchidoNome = await preencherPorRotulo(["seu nome", "nome completo", "nome da pessoa"], nomeCompletoHumano, "2. Seu nome");
 }
 if (!preenchidoNome) {
-  console.log("[WARN] Não conseguiu preencher nome completo da pessoa. Tentando último input...");
+  console.log("[WARN] Não conseguiu preencher nome completo da pessoa. Tentando 2º input com substituicao...");
   try {
     const inputsTexto = fbPage.locator('input[type="text"]:visible');
     const totalTexto = await inputsTexto.count().catch(() => 0);
     if (totalTexto > 1) {
-      await inputsTexto.nth(1).fill(nomeCompletoHumano);
-      console.log("[INFO] 2. Seu nome preenchido (2º input): " + nomeCompletoHumano);
-      preenchidoNome = true;
+      const alvoNome = inputsTexto.nth(1);
+      const antes = (await alvoNome.inputValue().catch(() => "")).trim();
+      console.log("[INFO] 2. Seu nome: valor atual '" + antes + "' -> substituindo por " + nomeCompletoHumano);
+      await alvoNome.click({ force: true, timeout: 15000 }).catch(() => {});
+      await aguardar(fbPage, 300);
+      await alvoNome.fill("").catch(() => {});
+      await alvoNome.fill(nomeCompletoHumano).catch(async () => {
+        await alvoNome.type(nomeCompletoHumano, { delay: 40 }).catch(() => {});
+      });
+      const depois = (await alvoNome.inputValue().catch(() => "")).trim();
+      console.log("[INFO] 2. Seu nome conferido: '" + depois + "'");
+      preenchidoNome = depois === nomeCompletoHumano;
     }
   } catch (e) {
     console.log("[WARN] Fallback do nome falhou: " + e.message);
   }
+}
+
+if (!preenchidoNome) {
+  console.log("[ERRO] ETAPA 4: campo 'Seu nome' nao foi alterado para '" + nomeCompletoHumano + "'.");
+  throw new Error("ETAPA 4: nao conseguiu substituir o nome da pessoa por nome + espaco + sobrenome (" + nomeCompletoHumano + ").");
 }
 
 // 4.3) Não preencher sobrenome separado: o campo da pessoa é um só (nome + espaço + sobrenome).
@@ -1983,9 +2044,16 @@ try {
     }));
     const idxNome = valores.indexOf(nomeLimpo);
     if (idxNome >= 0 && idxNome + 3 < valores.length) {
-      // Campo da pessoa: nome + espaço + sobrenome (um campo só)
-      if (!valores[idxNome + 1]) await inputsVisiveis[idxNome + 1].fill(nomeCompletoHumano).catch(() => {});
-      // Não preencher idxNome+2 como sobrenome separado; só garante e-mail se o índice existir.
+      // Campo da pessoa: nome + espaço + sobrenome (um campo só) — substitui mesmo se já estiver preenchido
+      if (valores[idxNome + 1] !== nomeCompletoHumano) {
+        console.log("[INFO] Fallback por indice: substituindo nome da pessoa '" + valores[idxNome + 1] + "' por '" + nomeCompletoHumano + "'");
+        await inputsVisiveis[idxNome + 1].click({ force: true, timeout: 15000 }).catch(() => {});
+        await aguardar(fbPage, 300);
+        await inputsVisiveis[idxNome + 1].fill("").catch(() => {});
+        await inputsVisiveis[idxNome + 1].fill(nomeCompletoHumano).catch(async () => {
+          await inputsVisiveis[idxNome + 1].type(nomeCompletoHumano, { delay: 40 }).catch(() => {});
+        });
+      }
       if (!valores[idxNome + 3]) await inputsVisiveis[idxNome + 3].fill(emailAleatorio).catch(() => {});
       console.log("[INFO] Fallback por índice aplicado (se algum campo estava vazio).");
     }
