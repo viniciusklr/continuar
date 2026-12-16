@@ -444,20 +444,17 @@ const SOBRENOMES_BRASILEIROS = [
 ];
 
 function gerarNomeHumano() {
+  // Formato exigido: nome + espaço + sobrenome (ex.: "Vinicius Lopes")
   const nome = NOMES_BRASILEIROS[Math.floor(Math.random() * NOMES_BRASILEIROS.length)];
-  const sobrenome1 = SOBRENOMES_BRASILEIROS[Math.floor(Math.random() * SOBRENOMES_BRASILEIROS.length)];
-  let sobrenome2 = SOBRENOMES_BRASILEIROS[Math.floor(Math.random() * SOBRENOMES_BRASILEIROS.length)];
-  // Evita repetir o mesmo sobrenome
-  while (sobrenome2 === sobrenome1) {
-    sobrenome2 = SOBRENOMES_BRASILEIROS[Math.floor(Math.random() * SOBRENOMES_BRASILEIROS.length)];
-  }
-  return { primeiro: nome, sobrenome1, sobrenome2, nomeCompleto: nome + " " + sobrenome1 + " " + sobrenome2 };
+  const sobrenome = SOBRENOMES_BRASILEIROS[Math.floor(Math.random() * SOBRENOMES_BRASILEIROS.length)];
+  return { primeiro: nome, sobrenome, nomeCompleto: nome + " " + sobrenome };
 }
 
 function gerarEmailHumano(nomeObj) {
   const dominios = ["gmail.com", "outlook.com", "hotmail.com", "yahoo.com.br"];
   const dominio = dominios[Math.floor(Math.random() * dominios.length)];
-  const base = (nomeObj.primeiro + "." + nomeObj.sobrenome1).toLowerCase()
+  const sobrenome = nomeObj.sobrenome || nomeObj.sobrenome1;
+  const base = (nomeObj.primeiro + "." + sobrenome).toLowerCase()
     .normalize("NFD").replace(/[̀-ͯ]/g, "");
   const sufixo = Math.floor(Math.random() * 999) + 1;
   return base + sufixo + "@" + dominio;
@@ -1936,9 +1933,9 @@ if (!nomeOk) throw new Error("Campo de nome da empresa não encontrado na ETAPA 
 
 await aguardar(fbPage, 800);
 
-// 4.2) Campo "Seu nome" / "Nome completo" — preenche NOME COMPLETO (ex.: "Ana Silva Santos")
+// 4.2) Campo "Seu nome" / "Nome completo" — preenche nome + espaço + sobrenome (ex.: "Vinicius Lopes")
 // Usa busca posicional: encontra o input visível ABAIXO do campo da empresa
-let preenchidoNome = await preencherAposEmpresa(nomeCompletoHumano, "2. Seu nome (nome completo)");
+let preenchidoNome = await preencherAposEmpresa(nomeCompletoHumano, "2. Seu nome (nome + sobrenome)");
 if (!preenchidoNome) {
   // Fallback: rótulos específicos de pessoa (não "nome" genérico)
   preenchidoNome = await preencherPorRotulo(["seu nome", "nome completo", "nome da pessoa"], nomeCompletoHumano, "2. Seu nome");
@@ -1958,9 +1955,7 @@ if (!preenchidoNome) {
   }
 }
 
-// 4.3) Campo "Sobrenome" (se existir separado) — opcional
-// Se o formulário já aceitou nome completo no campo acima, este pode não aparecer ou ser ignorado.
-await preencherPorRotulo(["sobrenome", "segundo nome"], nomeHumano.sobrenome2, "3. Sobrenome (opcional)");
+// 4.3) Não preencher sobrenome separado: o campo da pessoa é um só (nome + espaço + sobrenome).
 
 // 4.4) E-mail aleatório (campo de e-mail — o que faltava preencher)
 const emailOk = await preencherPorRotulo(["e-mail", "email", "endereço de e-mail"], emailAleatorio, "4. E-mail");
@@ -1988,8 +1983,9 @@ try {
     }));
     const idxNome = valores.indexOf(nomeLimpo);
     if (idxNome >= 0 && idxNome + 3 < valores.length) {
+      // Campo da pessoa: nome + espaço + sobrenome (um campo só)
       if (!valores[idxNome + 1]) await inputsVisiveis[idxNome + 1].fill(nomeCompletoHumano).catch(() => {});
-      if (!valores[idxNome + 2]) await inputsVisiveis[idxNome + 2].fill(nomeHumano.sobrenome2).catch(() => {});
+      // Não preencher idxNome+2 como sobrenome separado; só garante e-mail se o índice existir.
       if (!valores[idxNome + 3]) await inputsVisiveis[idxNome + 3].fill(emailAleatorio).catch(() => {});
       console.log("[INFO] Fallback por índice aplicado (se algum campo estava vazio).");
     }
