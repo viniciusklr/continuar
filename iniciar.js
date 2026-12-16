@@ -2046,7 +2046,12 @@ const aoReceberResposta = async (response) => {
     const url = response.url();
     const friendlyName = (request.headers()["x-fb-friendly-name"] || "") + "";
     const corpoReq = request.postData() || "";
+
+    // Detecta qualquer requisição de criação/conta de negócio (GraphQL ou create_account normal)
     const ehCriacao =
+      url.includes("business/create_account/") ||
+      url.includes("/business/create_account/") ||
+      url.includes("duplication_detection") ||
       url.includes("/api/graphql/") &&
       (friendlyName.includes("useBusinessCreationMutation") ||
         friendlyName.includes("BusinessCreation") ||
@@ -2059,30 +2064,56 @@ const aoReceberResposta = async (response) => {
     console.log("[INFO] Requisição de criação detectada: " + friendlyName + " (status " + response.status() + ")");
     criacaoRespostaRecebida = true;
 
-    const dados = await response.json().catch(() => null);
-    if (!dados) {
-      console.log("[WARN] Resposta da criação sem JSON. Aguardando ID pela URL...");
+    // 1) Tenta extrair o business_id da própria URL (ex.: ...create_account/?business_id=...)
+    const mUrl = url.match(/[?&]business_id=(\d{8,})/);
+    if (mUrl) {
+      idPortfolioCriado = mUrl[1];
+      console.log("[SUCESSO] ID capturado da URL: " + idPortfolioCriado);
       return;
     }
 
-    const acharId = (obj) => {
-      if (!obj || typeof obj !== "object") return null;
-      if (obj.bizkit_create_business && obj.bizkit_create_business.id) return String(obj.bizkit_create_business.id);
-      if (obj.business && obj.business.id && obj.business.__typename && /Business/i.test(obj.business.__typename)) return String(obj.business.id);
-      if (obj.id && typeof obj.id === "string" && /^\d{8,}$/.test(obj.id) && (obj.__typename === "Business" || obj.name)) return obj.id;
-      for (const v of Object.values(obj)) {
-        const achado = acharId(v);
-        if (achado) return achado;
-      }
-      return null;
-    };
+    // 2) Tenta ler o corpo JSON da resposta
+    let dados = null;
+    try { dados = await response.json().catch(() => null); } catch (e) {}
 
-    idPortfolioCriado = acharId(dados.data || dados);
-    if (idPortfolioCriado) {
-      console.log("[SUCESSO] ID capturado da requisição: " + idPortfolioCriado);
-    } else {
-      console.log("[WARN] Resposta recebida, mas ID não apareceu nos campos conhecidos. Chaves: " + Object.keys(dados.data || dados).join(", "));
+    // 2a) Se for JSON, busca o ID nos campos conhecidos
+    if (dados) {
+      const acharId = (obj) => {
+        if (!obj || typeof obj !== "object") return null;
+        if (obj.bizkit_create_business && obj.bizkit_create_business.id) return String(obj.bizkit_create_business.id);
+        if (obj.business && obj.business.id) return String(obj.business.id);
+        if (obj.id && typeof obj.id === "string" && /^\d{8,}$/.test(obj.id)) return obj.id;
+        if (obj.payload && typeof obj.payload === "string") {
+          const mPayload = obj.payload.match(/[?&]business_id=(\d{8,})/);
+          if (mPayload) return mPayload[1];
+        }
+        for (const v of Object.values(obj)) {
+          const achado = acharId(v);
+          if (achado) return achado;
+        }
+        return null;
+      };
+      idPortfolioCriado = acharId(dados.data || dados);
+      if (idPortfolioCriado) {
+        console.log("[SUCESSO] ID capturado da resposta JSON: " + idPortfolioCriado);
+        return;
+      }
     }
+
+    // 3) Se a resposta não foi JSON (ex.: create_account com payload textual), tenta pegar o texto bruto
+    try {
+      const textoResp = await response.text().catch(() => "");
+      if (textoResp) {
+        const mPayload = textoResp.match(/business_id=(\d{8,})/);
+        if (mPayload) {
+          idPortfolioCriado = mPayload[1];
+          console.log("[SUCESSO] ID capturado do texto da resposta (payload): " + idPortfolioCriado);
+          return;
+        }
+      }
+    } catch (e) {}
+
+    console.log("[WARN] Resposta recebida, mas o business_id não foi encontrado. URL: " + url);
   } catch (e) {
     console.log("[WARN] Erro ao processar resposta da criação: " + e.message);
   }
