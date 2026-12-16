@@ -1819,8 +1819,8 @@ try {
 
 const nomeLimpo = limparNomeEmpresa(empresa.nomeEmpresa);
 
+// Só o e-mail aleatório é usado (nome/sobrenome da pessoa são pulados)
 const nomeHumano = gerarNomeHumano();
-const nomeCompletoHumano = nomeHumano.nomeCompleto;
 const emailAleatorio = gerarEmailHumano(nomeHumano);
 
 async function preencherPorRotulo(rotulos, valor, nomeCampo) {
@@ -1897,74 +1897,6 @@ async function preencherPorRotulo(rotulos, valor, nomeCampo) {
   return false;
 }
 
-// Busca específica: encontra o PRIMEIRO input visível ABAIXO do campo da empresa (pela posição y)
-// Substitui o valor mesmo se já estiver preenchido (o campo "Seu nome" vem com o nome da conta logada)
-async function preencherAposEmpresa(valor, nomeCampo) {
-  try {
-    const inputs = await fbPage.locator('input[type="text"]:visible').all();
-    let empresaY = -1;
-    let empresaIdx = -1;
-    for (let i = 0; i < inputs.length; i++) {
-      const v = await inputs[i].inputValue().catch(() => "");
-      if (v.trim() === nomeLimpo.trim()) {
-        const box = await inputs[i].boundingBox().catch(() => null);
-        if (box) empresaY = box.y;
-        empresaIdx = i;
-        break;
-      }
-    }
-    if (empresaY >= 0) {
-      let melhor = null;
-      let melhorDist = Infinity;
-      for (let i = 0; i < inputs.length; i++) {
-        if (i === empresaIdx) continue;
-        const inp = inputs[i];
-        const box = await inp.boundingBox().catch(() => null);
-        if (!box || box.y <= empresaY + 5) continue;
-        const dist = box.y - empresaY;
-        if (dist < melhorDist) {
-          melhorDist = dist;
-          melhor = inp;
-        }
-      }
-      if (melhor) {
-        const antes = (await melhor.inputValue().catch(() => "")).trim();
-        console.log("[INFO] " + nomeCampo + ": valor atual '" + antes + "'" + (antes && antes !== valor ? " -> substituindo pelo nome humano" : ""));
-        await melhor.click({ force: true, timeout: 15000 }).catch(() => {});
-        await aguardar(fbPage, 300);
-        await melhor.fill("").catch(() => {});
-        // fill direto; se não pegar, digita (React às vezes ignora fill em campo pré-preenchido)
-        await melhor.fill(valor).catch(async () => {
-          await melhor.type(valor, { delay: 40 }).catch(() => {});
-        });
-        const depois = (await melhor.inputValue().catch(() => "")).trim();
-        if (depois !== valor) {
-          console.log("[WARN] Valor conferido difere do desejado: '" + depois + "' (esperado: " + valor + ")");
-          // Última tentativa: Ctrl+A + digitar
-          try {
-            await melhor.click({ force: true, timeout: 15000 });
-            await fbPage.keyboard.press("Control+A");
-            await fbPage.keyboard.type(valor, { delay: 40 });
-          } catch (e2) {
-            console.log("[WARN] Tentativa final de digitação falhou: " + e2.message);
-          }
-          const depois2 = (await melhor.inputValue().catch(() => "")).trim();
-          console.log("[INFO] Conferência final do nome: '" + depois2 + "'");
-          if (depois2 !== valor) return false;
-        } else {
-          console.log("[INFO] " + nomeCampo + " preenchido (abaixo da empresa): " + valor);
-        }
-        await aguardar(fbPage, 500);
-        return true;
-      }
-    } else {
-      console.log("[WARN] Campo da empresa não localizado por valor; não dá para usar busca posicional.");
-    }
-  } catch (e) {
-    console.log("[WARN] Fallback posicional falhou: " + e.message);
-  }
-  return false;
-}
 
 // 4.1) Nome da empresa (mantém o seletor atual e cai para o rótulo)
 const inputNome = fbPage.locator('input[placeholder="Jasper\'s Market"]:visible').first();
@@ -1980,43 +1912,8 @@ if (!nomeOk) throw new Error("Campo de nome da empresa não encontrado na ETAPA 
 
 await aguardar(fbPage, 800);
 
-// 4.2) Campo "Seu nome" / "Nome completo" — preenche nome + espaço + sobrenome (ex.: "Vinicius Lopes")
-// Usa busca posicional: encontra o input visível ABAIXO do campo da empresa
-let preenchidoNome = await preencherAposEmpresa(nomeCompletoHumano, "2. Seu nome (nome + sobrenome)");
-if (!preenchidoNome) {
-  // Fallback: rótulos específicos de pessoa (não "nome" genérico)
-  preenchidoNome = await preencherPorRotulo(["seu nome", "nome completo", "nome da pessoa"], nomeCompletoHumano, "2. Seu nome");
-}
-if (!preenchidoNome) {
-  console.log("[WARN] Não conseguiu preencher nome completo da pessoa. Tentando 2º input com substituicao...");
-  try {
-    const inputsTexto = fbPage.locator('input[type="text"]:visible');
-    const totalTexto = await inputsTexto.count().catch(() => 0);
-    if (totalTexto > 1) {
-      const alvoNome = inputsTexto.nth(1);
-      const antes = (await alvoNome.inputValue().catch(() => "")).trim();
-      console.log("[INFO] 2. Seu nome: valor atual '" + antes + "' -> substituindo por " + nomeCompletoHumano);
-      await alvoNome.click({ force: true, timeout: 15000 }).catch(() => {});
-      await aguardar(fbPage, 300);
-      await alvoNome.fill("").catch(() => {});
-      await alvoNome.fill(nomeCompletoHumano).catch(async () => {
-        await alvoNome.type(nomeCompletoHumano, { delay: 40 }).catch(() => {});
-      });
-      const depois = (await alvoNome.inputValue().catch(() => "")).trim();
-      console.log("[INFO] 2. Seu nome conferido: '" + depois + "'");
-      preenchidoNome = depois === nomeCompletoHumano;
-    }
-  } catch (e) {
-    console.log("[WARN] Fallback do nome falhou: " + e.message);
-  }
-}
-
-if (!preenchidoNome) {
-  console.log("[ERRO] ETAPA 4: campo 'Seu nome' nao foi alterado para '" + nomeCompletoHumano + "'.");
-  throw new Error("ETAPA 4: nao conseguiu substituir o nome da pessoa por nome + espaco + sobrenome (" + nomeCompletoHumano + ").");
-}
-
-// 4.3) Não preencher sobrenome separado: o campo da pessoa é um só (nome + espaço + sobrenome).
+// 4.2) PULA o campo "Seu nome" / sobrenome completamente — deixa o que já está preenchido.
+// Só o e-mail aleatório é preenchido na etapa seguinte.
 
 // 4.4) E-mail aleatório (campo de e-mail — o que faltava preencher)
 const emailOk = await preencherPorRotulo(["e-mail", "email", "endereço de e-mail"], emailAleatorio, "4. E-mail");
@@ -2044,18 +1941,9 @@ try {
     }));
     const idxNome = valores.indexOf(nomeLimpo);
     if (idxNome >= 0 && idxNome + 3 < valores.length) {
-      // Campo da pessoa: nome + espaço + sobrenome (um campo só) — substitui mesmo se já estiver preenchido
-      if (valores[idxNome + 1] !== nomeCompletoHumano) {
-        console.log("[INFO] Fallback por indice: substituindo nome da pessoa '" + valores[idxNome + 1] + "' por '" + nomeCompletoHumano + "'");
-        await inputsVisiveis[idxNome + 1].click({ force: true, timeout: 15000 }).catch(() => {});
-        await aguardar(fbPage, 300);
-        await inputsVisiveis[idxNome + 1].fill("").catch(() => {});
-        await inputsVisiveis[idxNome + 1].fill(nomeCompletoHumano).catch(async () => {
-          await inputsVisiveis[idxNome + 1].type(nomeCompletoHumano, { delay: 40 }).catch(() => {});
-        });
-      }
+      // Pula nome/sobrenome da pessoa — só garante o e-mail aleatório.
       if (!valores[idxNome + 3]) await inputsVisiveis[idxNome + 3].fill(emailAleatorio).catch(() => {});
-      console.log("[INFO] Fallback por índice aplicado (se algum campo estava vazio).");
+      console.log("[INFO] Fallback por índice aplicado (apenas e-mail, se estava vazio).");
     }
   }
 } catch (e) {
@@ -2200,15 +2088,23 @@ await aguardar(fbPage, 5000);
 // ETAPA 6 - fechar modal (se ainda estiver aberto)
 await fecharModalCriacao(fbPage).catch(() => {});
 
-// ETAPA 6.1 - redirecionar para Informações da empresa com o ID criado
-console.log("[ETAPA 6.1] Redirecionando para business_info com o ID do portfólio...");
+// ETAPA 6.1 - abrir o link exato com o ID criado
+// https://business.facebook.com/latest/settings/business_info?business_id=<ID_CRIADO>
+const urlBusinessInfo = "https://business.facebook.com/latest/settings/business_info?business_id=" + idPortfolioCriado;
+console.log("[ETAPA 6.1] Abrindo: " + urlBusinessInfo);
 try {
-  const urlInfo = "https://business.facebook.com/latest/settings/business_info?business_id=" + idPortfolioCriado;
-  await fbPage.goto(urlInfo, { waitUntil: "domcontentloaded", timeout: 60000 });
+  await fbPage.goto(urlBusinessInfo, { waitUntil: "domcontentloaded", timeout: 60000 });
   await aguardar(fbPage, 5000);
   console.log("[INFO] URL atual:", fbPage.url());
+  if (!fbPage.url().includes("business_info")) {
+    console.log("[WARN] URL confirmada nao contem business_info. Tentando de novo...");
+    await fbPage.goto(urlBusinessInfo, { waitUntil: "domcontentloaded", timeout: 60000 });
+    await aguardar(fbPage, 5000);
+    console.log("[INFO] URL atual:", fbPage.url());
+  }
 } catch (e) {
-  console.log("[WARN] Falha ao redirecionar para business_info: " + e.message);
+  console.log("[WARN] Falha ao abrir business_info com o ID criado: " + e.message);
+  // Nao interrompe o fluxo: abrirEdicaoInformacoesEmpresa tambem redireciona com o ID.
 }
 
 return { fbPage, idPortfolioCriado, limiteAtingido: false };
@@ -2219,11 +2115,8 @@ return { fbPage, idPortfolioCriado, limiteAtingido: false };
 // ==========================================
 
 function urlInformacoesEmpresa(idPortfolioCriado) {
-return (
-  "https://business.facebook.com/latest/settings/business_info/" +
-  "?global_scope_id=" + idPortfolioCriado +
-  "&business_id=" + idPortfolioCriado
-);
+  // Link exato informado: https://business.facebook.com/latest/settings/business_info?business_id=<ID>
+  return "https://business.facebook.com/latest/settings/business_info?business_id=" + idPortfolioCriado;
 }
 
 async function abrirInformacoesEmpresa(page, idPortfolioCriado) {
@@ -2273,16 +2166,13 @@ console.log("[INFO] ID criado: " + idPortfolioCriado);
 console.log("[INFO] global_scope_id atual: " + globalScopeId);
 console.log("[INFO] business_id atual: " + businessId);
 
-if (globalScopeId !== idPortfolioCriado || businessId !== idPortfolioCriado) {
-  console.log("[AVISO] ID da URL diferente do ID criado. Redirecionando...");
-  const urlPortfolio =
-    "https://business.facebook.com/latest/settings/business_users/" +
-    "?global_scope_id=" + idPortfolioCriado +
-    "&business_id=" + idPortfolioCriado;
+if (businessId !== idPortfolioCriado) {
+  console.log("[AVISO] business_id da URL diferente do ID criado (" + businessId + " vs " + idPortfolioCriado + "). Redirecionando para business_info...");
+  const urlPortfolio = "https://business.facebook.com/latest/settings/business_info?business_id=" + idPortfolioCriado;
   await fbPage.goto(urlPortfolio, { waitUntil: "domcontentloaded", timeout: 60000 });
   await aguardar(fbPage, 5000);
 } else {
-  console.log("[SUCESSO] Os IDs da URL correspondem ao portfólio criado!");
+  console.log("[SUCESSO] business_id da URL corresponde ao portfólio criado!");
 }
 
 const abriu = await abrirInformacoesEmpresa(fbPage, idPortfolioCriado);
