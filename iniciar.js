@@ -1823,9 +1823,8 @@ try {
 const nomeLimpo = limparNomeEmpresa(empresa.nomeEmpresa);
 
 const nomeHumano = gerarNomeHumano();
-const nomeAleatorio1 = nomeHumano.primeiro;       // "Ana"
-const nomeAleatorio2 = nomeHumano.sobrenome1;     // "Silva" (apenas um para o campo sobrenome)
-const emailAleatorio = gerarEmailHumano(nomeHumano); // "ana.silva123@gmail.com"
+const nomeCompletoHumano = nomeHumano.nomeCompleto;
+const emailAleatorio = gerarEmailHumano(nomeHumano);
 
 async function preencherPorRotulo(rotulos, valor, nomeCampo) {
   const opcoes = [];
@@ -1835,13 +1834,15 @@ async function preencherPorRotulo(rotulos, valor, nomeCampo) {
   }
 
   // Fallback: input associado ao texto do rótulo visível na tela
-  for (const opcao of opcoes) {
+  for (let i = 0; i < opcoes.length; i++) {
+    const opcao = opcoes[i];
     try {
       const qtd = await opcao.count().catch(() => 0);
       if (qtd > 0 && await opcao.isVisible().catch(() => false)) {
+        const box = await opcao.boundingBox().catch(() => null);
         await opcao.scrollIntoViewIfNeeded().catch(() => {});
         await opcao.fill(valor);
-        console.log("[INFO] " + nomeCampo + " preenchido: " + valor);
+        console.log("[INFO] " + nomeCampo + " preenchido: " + valor + (box ? " (x=" + Math.round(box.x) + ",y=" + Math.round(box.y) + ")" : ""));
         await aguardar(fbPage, 500);
         return true;
       }
@@ -1888,6 +1889,39 @@ async function preencherPorRotulo(rotulos, valor, nomeCampo) {
   return false;
 }
 
+// Busca específica: encontra input visível APÓS o campo da empresa (pela posição y)
+async function preencherAposEmpresa(valor, nomeCampo) {
+  try {
+    const inputs = await fbPage.locator('input[type="text"]:visible').all();
+    let empresaY = -1;
+    for (const inp of inputs) {
+      const v = await inp.inputValue().catch(() => "");
+      if (v.trim() === nomeLimpo.trim()) {
+        const box = await inp.boundingBox().catch(() => null);
+        if (box) empresaY = box.y;
+        break;
+      }
+    }
+    if (empresaY >= 0) {
+      for (const inp of inputs) {
+        const box = await inp.boundingBox().catch(() => null);
+        if (box && box.y > empresaY + 10) {
+          const v = await inp.inputValue().catch(() => "");
+          if (!v.trim()) {
+            await inp.fill(valor);
+            console.log("[INFO] " + nomeCampo + " preenchido (abaixo da empresa): " + valor);
+            await aguardar(fbPage, 500);
+            return true;
+          }
+        }
+      }
+    }
+  } catch (e) {
+    console.log("[WARN] Fallback posicional falhou: " + e.message);
+  }
+  return false;
+}
+
 // 4.1) Nome da empresa (mantém o seletor atual e cai para o rótulo)
 const inputNome = fbPage.locator('input[placeholder="Jasper\'s Market"]:visible').first();
 let nomeOk = false;
@@ -1903,10 +1937,28 @@ if (!nomeOk) throw new Error("Campo de nome da empresa não encontrado na ETAPA 
 await aguardar(fbPage, 800);
 
 // 4.2) Campo "Seu nome" / "Nome completo" — preenche NOME COMPLETO (ex.: "Ana Silva Santos")
-const nomeCompletoHumano = nomeHumano.nomeCompleto;
-await preencherPorRotulo(["seu nome", "nome completo", "primeiro nome", "nome"], nomeCompletoHumano, "2. Seu nome");
+// Usa busca posicional: encontra o input visível ABAIXO do campo da empresa
+let preenchidoNome = await preencherAposEmpresa(nomeCompletoHumano, "2. Seu nome (nome completo)");
+if (!preenchidoNome) {
+  // Fallback: rótulos específicos de pessoa (não "nome" genérico)
+  preenchidoNome = await preencherPorRotulo(["seu nome", "nome completo", "nome da pessoa"], nomeCompletoHumano, "2. Seu nome");
+}
+if (!preenchidoNome) {
+  console.log("[WARN] Não conseguiu preencher nome completo da pessoa. Tentando último input...");
+  try {
+    const inputsTexto = fbPage.locator('input[type="text"]:visible');
+    const totalTexto = await inputsTexto.count().catch(() => 0);
+    if (totalTexto > 1) {
+      await inputsTexto.nth(1).fill(nomeCompletoHumano);
+      console.log("[INFO] 2. Seu nome preenchido (2º input): " + nomeCompletoHumano);
+      preenchidoNome = true;
+    }
+  } catch (e) {
+    console.log("[WARN] Fallback do nome falhou: " + e.message);
+  }
+}
 
-// 4.3) Campo "Sobrenome" (se existir separado) — opcional, preenche apenas o segundo sobrenome
+// 4.3) Campo "Sobrenome" (se existir separado) — opcional
 // Se o formulário já aceitou nome completo no campo acima, este pode não aparecer ou ser ignorado.
 await preencherPorRotulo(["sobrenome", "segundo nome"], nomeHumano.sobrenome2, "3. Sobrenome (opcional)");
 
