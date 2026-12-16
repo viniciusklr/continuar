@@ -419,6 +419,50 @@ for (let i = 0; i < length; i++) {
 return result;
 }
 
+// ==========================================
+// NOMES E E-MAIS MAIS HUMANOS (BR)
+// ==========================================
+
+const NOMES_BRASILEIROS = [
+  "Ana", "Maria", "José", "João", "Antonio", "Francisco", "Carlos", "Paulo", "Pedro", "Lucas",
+  "Luiz", "Marcos", "Gabriel", "Rafael", "Daniel", "Matheus", "Bruno", "Felipe", "Eduardo", "Ricardo",
+  "Amanda", "Beatriz", "Camila", "Carolina", "Fernanda", "Juliana", "Larissa", "Mariana", "Patricia", "Vanessa",
+  "Gustavo", "Henrique", "Leonardo", "Rafael", "Rodrigo", "Thiago", "Vinicius", "Diego", "Alexandre", "Andre",
+  "Isabela", "Leticia", "Natália", "Priscila", "Renata", "Sabrina", "Tatiana", "Adriana", "Claudia", "Monica",
+  "Sandra", "Simone", "Viviane", "Aline", "Bianca", "Cristina", "Daniela", "Erica", "Fabiana", "Gabriela"
+];
+
+const SOBRENOMES_BRASILEIROS = [
+  "Silva", "Santos", "Oliveira", "Souza", "Rodrigues", "Ferreira", "Alves", "Pereira", "Lima", "Gomes",
+  "Costa", "Ribeiro", "Martins", "Carvalho", "Almeida", "Lopes", "Soares", "Fernandes", "Vieira", "Barbosa",
+  "Rocha", "Dias", "Monteiro", "Mendes", "Nascimento", "Araujo", "Cavalcanti", "Cunha", "Freitas", "Machado",
+  "Moreira", "Nunes", "Oliveira", "Pacheco", "Pinto", "Ramos", "Reis", "Sales", "Teixeira", "Vargas",
+  "Andrade", "Azevedo", "Borges", "Campos", "Cardoso", "Castro", "Coelho", "Correia", "Cruz", "Farias",
+  "Figueiredo", "Fontes", "Franco", "Garcia", "Guimaraes", "Henriques", "Leal", "Lima", "Loureiro", "Maciel",
+  "Marques", "Melo", "Miranda", "Moraes", "Moura", "Neves", "Nogueira", "Pacheco", "Paiva", "Peixoto",
+  "Queiroz", "Rangel", "Rezende", "Rocha", "Sampaio", "Saraiva", "Serra", "Soares", "Tavares", "Vasconcelos"
+];
+
+function gerarNomeHumano() {
+  const nome = NOMES_BRASILEIROS[Math.floor(Math.random() * NOMES_BRASILEIROS.length)];
+  const sobrenome1 = SOBRENOMES_BRASILEIROS[Math.floor(Math.random() * SOBRENOMES_BRASILEIROS.length)];
+  let sobrenome2 = SOBRENOMES_BRASILEIROS[Math.floor(Math.random() * SOBRENOMES_BRASILEIROS.length)];
+  // Evita repetir o mesmo sobrenome
+  while (sobrenome2 === sobrenome1) {
+    sobrenome2 = SOBRENOMES_BRASILEIROS[Math.floor(Math.random() * SOBRENOMES_BRASILEIROS.length)];
+  }
+  return { primeiro: nome, sobrenome1, sobrenome2, nomeCompleto: nome + " " + sobrenome1 + " " + sobrenome2 };
+}
+
+function gerarEmailHumano(nomeObj) {
+  const dominios = ["gmail.com", "outlook.com", "hotmail.com", "yahoo.com.br"];
+  const dominio = dominios[Math.floor(Math.random() * dominios.length)];
+  const base = (nomeObj.primeiro + "." + nomeObj.sobrenome1).toLowerCase()
+    .normalize("NFD").replace(/[̀-ͯ]/g, "");
+  const sufixo = Math.floor(Math.random() * 999) + 1;
+  return base + sufixo + "@" + dominio;
+}
+
 async function aguardarElemento(page, seletor, timeout = 30000) {
 try {
   await page.waitForSelector(seletor, { state: "visible", timeout });
@@ -1777,9 +1821,11 @@ try {
 } catch (e) { /* segue */ }
 
 const nomeLimpo = limparNomeEmpresa(empresa.nomeEmpresa);
-const emailAleatorio = gerarAleatorio(8) + "@gmail.com";
-const nomeAleatorio1 = gerarAleatorio(8);
-const nomeAleatorio2 = gerarAleatorio(8);
+
+const nomeHumano = gerarNomeHumano();
+const nomeAleatorio1 = nomeHumano.primeiro;       // "Ana"
+const nomeAleatorio2 = nomeHumano.sobrenome1;     // "Silva" (apenas um para o campo sobrenome)
+const emailAleatorio = gerarEmailHumano(nomeHumano); // "ana.silva123@gmail.com"
 
 async function preencherPorRotulo(rotulos, valor, nomeCampo) {
   const opcoes = [];
