@@ -2036,53 +2036,111 @@ if (!btnEnviar) {
 const habilitou = await esperarElementoHabilitado(btnEnviar, 30000).catch(() => false);
 if (!habilitou) console.log("[WARN] Botão Enviar ainda parece desabilitado. Tentando clicar mesmo assim...");
 
-const respostaCriacaoPromise = fbPage.waitForResponse(
-  (response) => {
+// Instala o monitoramento ANTES do clique no Enviar.
+let idPortfolioCriado = null;
+let criacaoRespostaRecebida = false;
+
+const aoReceberResposta = async (response) => {
+  try {
     const request = response.request();
-    return response.url().includes("/api/graphql/")
-      && request.method() === "POST"
-      && request.headers()["x-fb-friendly-name"] === "useBusinessCreationMutationMutation";
-  },
-  { timeout: 60000 }
-);
-respostaCriacaoPromise.catch(() => {});
+    const url = response.url();
+    const friendlyName = (request.headers()["x-fb-friendly-name"] || "") + "";
+    const corpoReq = request.postData() || "";
+    const ehCriacao =
+      url.includes("/api/graphql/") &&
+      (friendlyName.includes("useBusinessCreationMutation") ||
+        friendlyName.includes("BusinessCreation") ||
+        friendlyName.includes("CreateBusiness") ||
+        friendlyName.includes("create_business") ||
+        corpoReq.includes("bizkit_create_business") ||
+        corpoReq.includes("useBusinessCreationMutation"));
+    if (!ehCriacao) return;
+
+    console.log("[INFO] Requisição de criação detectada: " + friendlyName + " (status " + response.status() + ")");
+    criacaoRespostaRecebida = true;
+
+    const dados = await response.json().catch(() => null);
+    if (!dados) {
+      console.log("[WARN] Resposta da criação sem JSON. Aguardando ID pela URL...");
+      return;
+    }
+
+    const acharId = (obj) => {
+      if (!obj || typeof obj !== "object") return null;
+      if (obj.bizkit_create_business && obj.bizkit_create_business.id) return String(obj.bizkit_create_business.id);
+      if (obj.business && obj.business.id && obj.business.__typename && /Business/i.test(obj.business.__typename)) return String(obj.business.id);
+      if (obj.id && typeof obj.id === "string" && /^\d{8,}$/.test(obj.id) && (obj.__typename === "Business" || obj.name)) return obj.id;
+      for (const v of Object.values(obj)) {
+        const achado = acharId(v);
+        if (achado) return achado;
+      }
+      return null;
+    };
+
+    idPortfolioCriado = acharId(dados.data || dados);
+    if (idPortfolioCriado) {
+      console.log("[SUCESSO] ID capturado da requisição: " + idPortfolioCriado);
+    } else {
+      console.log("[WARN] Resposta recebida, mas ID não apareceu nos campos conhecidos. Chaves: " + Object.keys(dados.data || dados).join(", "));
+    }
+  } catch (e) {
+    console.log("[WARN] Erro ao processar resposta da criação: " + e.message);
+  }
+};
+
+fbPage.on("response", aoReceberResposta);
+const pararMonitoramento = () => {
+  try { fbPage.off("response", aoReceberResposta); } catch (e) {}
+};
 
 console.log("[INFO] Clicando no botão Enviar...");
 await clicarForcado(fbPage, btnEnviar).catch(async () => {
   await btnEnviar.click({ force: true, timeout: 15000 }).catch(() => {});
 });
-console.log("[INFO] Botão Enviar acionado!");
+console.log("[INFO] Botão Enviar acionado! Aguardando a requisição da conta criada...");
 
 // ==========================================
-// CHECAGEM IMEDIATA DE LIMITE DE NEGÓCIOS
+// ESPERAR A REQUISIÇÃO DA CONTA CRIADA (pega o ID)
 // ==========================================
-
-let idPortfolioCriado = null;
-
-respostaCriacaoPromise
-  .then(async (resposta) => {
-    try {
-      const dados = await resposta.json();
-      idPortfolioCriado = dados?.data?.bizkit_create_business?.id || null;
-    } catch (e) {
-      // ignora
-    }
-  })
-  .catch(() => {});
 
 const janelaLimite = Date.now() + TEMPO_DETECCAO_LIMITE;
+let ultimoAviso = 0;
 
 while (Date.now() < janelaLimite) {
+  if (idPortfolioCriado) break;
+
+  // Fallback: ID pode vir na URL após a criação (business_id=...)
+  try {
+    const m = fbPage.url().match(/[?&]business_id=(\d{8,})/);
+    if (m) {
+      idPortfolioCriado = m[1];
+      console.log("[SUCESSO] ID capturado da URL: " + idPortfolioCriado);
+      break;
+    }
+    const m2 = fbPage.url().match(/[?&]global_scope_id=(\d{8,})/);
+    if (m2 && fbPage.url().includes("business")) {
+      idPortfolioCriado = m2[1];
+      console.log("[SUCESSO] ID capturado da URL (global_scope_id): " + idPortfolioCriado);
+      break;
+    }
+  } catch (e) {}
+
   if (await limiteNegociosVisivel(fbPage)) {
     console.log("\n[LIMITE] Texto detectado: \"Limite atingido para o número de negócios\"");
     console.log("[LIMITE] Você atingiu o limite do número de negócios que pode criar no momento.");
+    pararMonitoramento();
     return { fbPage, idPortfolioCriado: null, limiteAtingido: true };
   }
 
-  if (idPortfolioCriado) break;
+  if (Date.now() - ultimoAviso > 10000) {
+    ultimoAviso = Date.now();
+    console.log("[INFO] Aguardando resposta da criação (ID ainda não capturado)...");
+  }
 
   await aguardar(fbPage, 500);
 }
+
+pararMonitoramento();
 
 if (!idPortfolioCriado) {
   if (await limiteNegociosVisivel(fbPage)) {
@@ -2090,7 +2148,10 @@ if (!idPortfolioCriado) {
     return { fbPage, idPortfolioCriado: null, limiteAtingido: true };
   }
 
-  throw new Error("ID do portfólio não encontrado na resposta GraphQL.");
+  if (criacaoRespostaRecebida) {
+    throw new Error("Requisição da conta criada respondeu, mas o ID do portfólio não foi encontrado no JSON.");
+  }
+  throw new Error("ID do portfólio não encontrado (nenhuma requisição de criação com ID dentro do tempo esperado).");
 }
 
 console.log("[SUCESSO] ID DO PORTFÓLIO CRIADO: " + idPortfolioCriado);
