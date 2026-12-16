@@ -1953,78 +1953,88 @@ try {
 
 await aguardar(fbPage, 2000);
 
-// ETAPA 5 - criar e capturar ID (o botão NÃO se chama apenas "Criar")
-console.log("\n[ETAPA 5] Aguardando botão de criar o portfólio...");
+// ETAPA 5 - clicar em "Enviar" e capturar o ID criado
+console.log("\n[ETAPA 5] Aguardando botão Enviar...");
 
 async function rotuloVisivel(el) {
   const txt = await el.innerText().catch(() => "");
   return (txt || "").replace(/\s+/g, " ").trim();
 }
 
-async function localizarBotaoCriarPortfolio() {
-  // 1) Seletor principal (mantido)
-  let btn = await aguardarElemento(
-    fbPage,
-    'div[role="button"][data-surface*="business_portfolio_creation_modal_create_button"]',
-    5000
+async function localizarBotaoEnviar() {
+  // 1) Botão exato informado: div[role=button][aria-busy=false] com texto "Enviar"
+  const porSeletor = fbPage.locator(
+    'div[role="button"][aria-busy="false"]:has-text("Enviar")'
   );
-  if (btn) return btn;
-
-  // 2) Rótulos reais possíveis do botão (Criar, Criar portfólio, Criar conta, Create...)
-  const rotulos = [/^criar portfólio$/i, /^criar conta$/i, /^criar negócio$/i, /^criar empresa$/i, /^criar$/i, /^create$/i, /criar portfólio/i, /criar conta/i];
-
-  for (const re of rotulos) {
-    const porTexto = fbPage.getByText(re).first();
-    if (await porTexto.count().catch(() => 0) > 0 && await porTexto.isVisible().catch(() => false)) {
-      // Sobe para o ancestral clicável (div/button role=button)
-      const clicavel = porTexto.locator('xpath=ancestor::*[@role="button" or self::button][1]').first();
-      if (await clicavel.count().catch(() => 0) > 0) return clicavel;
-      return porTexto;
+  const qtdSeletor = await porSeletor.count().catch(() => 0);
+  for (let i = qtdSeletor - 1; i >= 0; i--) {
+    const cand = porSeletor.nth(i);
+    if (await cand.isVisible().catch(() => false)) {
+      console.log("[INFO] Botão Enviar localizado por seletor (aria-busy=false + Enviar).");
+      return cand;
     }
   }
 
-  // 3) Varredura de botões visíveis por texto
+  // 2) Texto "Enviar" sobe para o ancestral clicável (o div role=button do HTML colado)
+  const porTexto = fbPage.getByText(/^Enviar$/i).first();
+  if (await porTexto.count().catch(() => 0) > 0 && await porTexto.isVisible().catch(() => false)) {
+    const clicavel = porTexto.locator('xpath=ancestor::*[@role="button"][1]').first();
+    if (await clicavel.count().catch(() => 0) > 0 && await clicavel.isVisible().catch(() => false)) {
+      console.log("[INFO] Botão Enviar localizado pelo texto.");
+      return clicavel;
+    }
+  }
+
+  // 3) Varredura de botões visíveis cujo texto exato é "Enviar"
   const botoes = fbPage.locator('div[role="button"]:visible, button:visible');
   const quantidade = await botoes.count().catch(() => 0);
   for (let i = 0; i < quantidade; i++) {
     const candidato = botoes.nth(i);
     const texto = await rotuloVisivel(candidato);
-    if (/criar/i.test(texto) || /^create$/i.test(texto)) return candidato;
+    if (/^enviar$/i.test(texto)) return candidato;
   }
 
-  // 4) Último recurso: botão habilitado na parte inferior do dialog/modal
-  const dialog = fbPage.locator('div[role="dialog"]').last();
-  if (await dialog.count().catch(() => 0) > 0) {
-    const botoesDialog = dialog.locator('div[role="button"], button');
-    const qtdDialog = await botoesDialog.count().catch(() => 0);
-    for (let i = qtdDialog - 1; i >= 0; i--) {
-      const candidato = botoesDialog.nth(i);
-      if (!(await candidato.isVisible().catch(() => false))) continue;
-      if (!(await elementoHabilitado(candidato).catch(() => false))) continue;
-      const texto = await rotuloVisivel(candidato);
-      console.log("[INFO] Botão do diálogo candidato: '" + texto + "'");
-      return candidato;
+  // 4) Fallbacks conhecidos de criação (só se o "Enviar" não existir)
+  let btn = await aguardarElemento(
+    fbPage,
+    'div[role="button"][data-surface*="business_portfolio_creation_modal_create_button"]',
+    2000
+  );
+  if (btn) {
+    console.log("[INFO] Botão localizado pelo data-surface de criação.");
+    return btn;
+  }
+  const rotulosCriar = [/^criar portfólio$/i, /^criar conta$/i, /^criar$/i, /^create$/i];
+  for (const re of rotulosCriar) {
+    const porTextoCriar = fbPage.getByText(re).first();
+    if (await porTextoCriar.count().catch(() => 0) > 0 && await porTextoCriar.isVisible().catch(() => false)) {
+      const clicavel = porTextoCriar.locator('xpath=ancestor::*[@role="button" or self::button][1]').first();
+      if (await clicavel.count().catch(() => 0) > 0) {
+        console.log("[INFO] Botão de criar localizado pelo texto: " + re);
+        return clicavel;
+      }
+      return porTextoCriar;
     }
   }
 
   return null;
 }
 
-let btnCriar = null;
+let btnEnviar = null;
 const limiteBtn = Date.now() + 60000;
-while (Date.now() < limiteBtn && !btnCriar) {
-  btnCriar = await localizarBotaoCriarPortfolio();
-  if (!btnCriar) await aguardar(fbPage, 1000);
+while (Date.now() < limiteBtn && !btnEnviar) {
+  btnEnviar = await localizarBotaoEnviar();
+  if (!btnEnviar) await aguardar(fbPage, 1000);
 }
 
-if (!btnCriar) {
-  await dumpEstado(fbPage, "sem_botao_criar").catch(() => {});
-  throw new Error("Botão de criar o portfólio não encontrado (nenhum rótulo Criar/Criar portfólio/Criar conta/Create).");
+if (!btnEnviar) {
+  await dumpEstado(fbPage, "sem_botao_enviar").catch(() => {});
+  throw new Error("Botão Enviar de criar o portfólio não encontrado.");
 }
 
-// Espera habilitar (sem exigir texto "Criar")
-const habilitou = await esperarElementoHabilitado(btnCriar, 30000).catch(() => false);
-if (!habilitou) console.log("[WARN] Botão de criar ainda parece desabilitado. Tentando clicar mesmo assim...");
+// O Enviar usa aria-busy=false quando está pronto; espera habilitar sem clicar em outro botão.
+const habilitou = await esperarElementoHabilitado(btnEnviar, 30000).catch(() => false);
+if (!habilitou) console.log("[WARN] Botão Enviar ainda parece desabilitado. Tentando clicar mesmo assim...");
 
 const respostaCriacaoPromise = fbPage.waitForResponse(
   (response) => {
@@ -2037,11 +2047,11 @@ const respostaCriacaoPromise = fbPage.waitForResponse(
 );
 respostaCriacaoPromise.catch(() => {});
 
-console.log("[INFO] Clicando no botão de criar o portfólio...");
-await clicarForcado(fbPage, btnCriar).catch(async () => {
-  await btnCriar.click({ force: true, timeout: 15000 }).catch(() => {});
+console.log("[INFO] Clicando no botão Enviar...");
+await clicarForcado(fbPage, btnEnviar).catch(async () => {
+  await btnEnviar.click({ force: true, timeout: 15000 }).catch(() => {});
 });
-console.log("[INFO] Botão de criar acionado!");
+console.log("[INFO] Botão Enviar acionado!");
 
 // ==========================================
 // CHECAGEM IMEDIATA DE LIMITE DE NEGÓCIOS
