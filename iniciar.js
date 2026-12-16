@@ -1902,10 +1902,14 @@ if (!nomeOk) throw new Error("Campo de nome da empresa não encontrado na ETAPA 
 
 await aguardar(fbPage, 800);
 
-// 4.2) Segundo campo (nome aleatório — "Seu nome" ou equivalente)
-await preencherPorRotulo(["seu nome", "nome completo", "primeiro nome", "nome"], nomeAleatorio1, "2. Seu nome");
-// 4.3) Terceiro campo (sobrenome aleatório)
-await preencherPorRotulo(["sobrenome", "segundo nome"], nomeAleatorio2, "3. Sobrenome");
+// 4.2) Campo "Seu nome" / "Nome completo" — preenche NOME COMPLETO (ex.: "Ana Silva Santos")
+const nomeCompletoHumano = nomeHumano.nomeCompleto;
+await preencherPorRotulo(["seu nome", "nome completo", "primeiro nome", "nome"], nomeCompletoHumano, "2. Seu nome");
+
+// 4.3) Campo "Sobrenome" (se existir separado) — opcional, preenche apenas o segundo sobrenome
+// Se o formulário já aceitou nome completo no campo acima, este pode não aparecer ou ser ignorado.
+await preencherPorRotulo(["sobrenome", "segundo nome"], nomeHumano.sobrenome2, "3. Sobrenome (opcional)");
+
 // 4.4) E-mail aleatório (campo de e-mail — o que faltava preencher)
 const emailOk = await preencherPorRotulo(["e-mail", "email", "endereço de e-mail"], emailAleatorio, "4. E-mail");
 if (!emailOk) {
@@ -1932,8 +1936,8 @@ try {
     }));
     const idxNome = valores.indexOf(nomeLimpo);
     if (idxNome >= 0 && idxNome + 3 < valores.length) {
-      if (!valores[idxNome + 1]) await inputsVisiveis[idxNome + 1].fill(nomeAleatorio1).catch(() => {});
-      if (!valores[idxNome + 2]) await inputsVisiveis[idxNome + 2].fill(nomeAleatorio2).catch(() => {});
+      if (!valores[idxNome + 1]) await inputsVisiveis[idxNome + 1].fill(nomeCompletoHumano).catch(() => {});
+      if (!valores[idxNome + 2]) await inputsVisiveis[idxNome + 2].fill(nomeHumano.sobrenome2).catch(() => {});
       if (!valores[idxNome + 3]) await inputsVisiveis[idxNome + 3].fill(emailAleatorio).catch(() => {});
       console.log("[INFO] Fallback por índice aplicado (se algum campo estava vazio).");
     }
