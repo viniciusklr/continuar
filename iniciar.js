@@ -1930,15 +1930,19 @@ if (!nomeOk) throw new Error("Campo de nome da empresa não encontrado na ETAPA 
 
 await aguardar(fbPage, 800);
 
-// 4.2) "Seu nome" / sobrenome: se o campo existir, preenche com nome + sobrenome aleatório.
-// Se não existir, não faz nada (o e-mail da etapa seguinte continua sendo preenchido).
-const pessoaAleatoria = gerarNomeHumano();
-const nomePessoaOk = await preencherPorRotulo(
-  ["seu nome", "your name", "nome completo", "nome e sobrenome"],
-  pessoaAleatoria.nomeCompleto,
-  "2. Seu nome"
-);
-if (!nomePessoaOk) console.log("[INFO] Campo 'Seu nome' não apareceu. Seguindo sem preencher.");
+// 4.2) "Seu nome" / sobrenome: só preenche quando o menu foi encontrado (fluxo normal).
+// Se o menu falhou em 3 tentativas e pulou direto para a ETAPA 4, pula essa parte.
+if (menuOk) {
+  const pessoaAleatoria = gerarNomeHumano();
+  const nomePessoaOk = await preencherPorRotulo(
+    ["seu nome", "your name", "nome completo", "nome e sobrenome", "insira seu nome e sobrenome"],
+    pessoaAleatoria.nomeCompleto,
+    "2. Seu nome"
+  );
+  if (!nomePessoaOk) console.log("[INFO] Campo 'Seu nome' não apareceu. Seguindo sem preencher.");
+} else {
+  console.log("[INFO] Menu não encontrado (3 tentativas). Pulando o preenchimento de nome/sobrenome.");
+}
 
 // 4.4) E-mail aleatório (campo de e-mail — o que faltava preencher)
 const emailOk = await preencherPorRotulo(["e-mail", "email", "endereço de e-mail"], emailAleatorio, "4. E-mail");
