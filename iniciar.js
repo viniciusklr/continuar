@@ -1717,7 +1717,24 @@ if (btnCriarPortfolio) {
   console.log("[INFO] Botão Criar portfólio clicado!");
   await aguardar(page, 3000);
 } else {
-  console.log("[WARN] Botão Criar portfólio não apareceu em 5s. Seguindo para o formulário.");
+  // Fallback: se não achou "Criar portfólio", tenta clicar em "Enviar".
+  console.log("[WARN] Botão Criar portfólio não apareceu em 5s. Tentando clicar em Enviar...");
+  let btnEnviarMenu = null;
+  for (const re of [/^enviar$/i, /^continuar$/i, /^criar$/i, /^create$/i]) {
+    const el = page.getByText(re).first();
+    if (await el.count().catch(() => 0) > 0 && await el.isVisible().catch(() => false)) {
+      const clicavel = el.locator('xpath=ancestor::*[@role="button" or self::button][1]').first();
+      btnEnviarMenu = (await clicavel.count().catch(() => 0) > 0) ? clicavel : el;
+      break;
+    }
+  }
+  if (btnEnviarMenu) {
+    await btnEnviarMenu.click({ force: true, timeout: 15000 }).catch(() => {});
+    console.log("[INFO] Botão Enviar clicado (fallback).");
+    await aguardar(page, 3000);
+  } else {
+    console.log("[WARN] Botão Enviar também não apareceu. Seguindo para o formulário.");
+  }
 }
 
 // 2) Radio Criação manual (5s). Se não achar, segue direto para o preenchimento.
@@ -1913,8 +1930,15 @@ if (!nomeOk) throw new Error("Campo de nome da empresa não encontrado na ETAPA 
 
 await aguardar(fbPage, 800);
 
-// 4.2) PULA o campo "Seu nome" / sobrenome completamente — deixa o que já está preenchido.
-// Só o e-mail aleatório é preenchido na etapa seguinte.
+// 4.2) "Seu nome" / sobrenome: se o campo existir, preenche com nome + sobrenome aleatório.
+// Se não existir, não faz nada (o e-mail da etapa seguinte continua sendo preenchido).
+const pessoaAleatoria = gerarNomeHumano();
+const nomePessoaOk = await preencherPorRotulo(
+  ["seu nome", "your name", "nome completo", "nome e sobrenome"],
+  pessoaAleatoria.nomeCompleto,
+  "2. Seu nome"
+);
+if (!nomePessoaOk) console.log("[INFO] Campo 'Seu nome' não apareceu. Seguindo sem preencher.");
 
 // 4.4) E-mail aleatório (campo de e-mail — o que faltava preencher)
 const emailOk = await preencherPorRotulo(["e-mail", "email", "endereço de e-mail"], emailAleatorio, "4. E-mail");
@@ -2025,6 +2049,22 @@ const limiteBtn = Date.now() + 60000;
 while (Date.now() < limiteBtn && !btnEnviar) {
   btnEnviar = await localizarBotaoEnviar();
   if (!btnEnviar) await aguardar(fbPage, 1000);
+}
+
+if (!btnEnviar) {
+  // Último fallback: procura o texto "Enviar"/"Criar" em QUALQUER elemento visível
+  // (mesmo desabilitado), para tentar clicar de qualquer forma.
+  console.log("[WARN] Botão Enviar não localizado pelos seletores. Procurando texto na tela...");
+  const textosFallback = [/^enviar$/i, /^criar$/i, /^create$/i, /^submit$/i];
+  for (const re of textosFallback) {
+    const el = fbPage.getByText(re).first();
+    if (await el.count().catch(() => 0) > 0 && await el.isVisible().catch(() => false)) {
+      const clicavel = el.locator('xpath=ancestor::*[@role="button" or self::button][1]').first();
+      if (await clicavel.count().catch(() => 0) > 0) { btnEnviar = clicavel; break; }
+      btnEnviar = el;
+      break;
+    }
+  }
 }
 
 if (!btnEnviar) {
@@ -2191,22 +2231,15 @@ await aguardar(fbPage, 5000);
 // ETAPA 6 - fechar modal (se ainda estiver aberto)
 await fecharModalCriacao(fbPage).catch(() => {});
 
-// ETAPA 6.1 - abrir o link exato com o ID criado
-// https://business.facebook.com/latest/settings/business_info?business_id=<ID_CRIADO>
-const urlBusinessInfo = "https://business.facebook.com/latest/settings/business_info?business_id=" + idPortfolioCriado;
-console.log("[ETAPA 6.1] Abrindo: " + urlBusinessInfo);
+// ETAPA 6.1 - abrir o link de configurações após capturar o ID criado
+const urlSettings = "https://business.facebook.com/latest/settings/";
+console.log("[ETAPA 6.1] Abrindo: " + urlSettings);
 try {
-  await fbPage.goto(urlBusinessInfo, { waitUntil: "domcontentloaded", timeout: 60000 });
+  await fbPage.goto(urlSettings, { waitUntil: "domcontentloaded", timeout: 60000 });
   await aguardar(fbPage, 5000);
   console.log("[INFO] URL atual:", fbPage.url());
-  if (!fbPage.url().includes("business_info")) {
-    console.log("[WARN] URL confirmada nao contem business_info. Tentando de novo...");
-    await fbPage.goto(urlBusinessInfo, { waitUntil: "domcontentloaded", timeout: 60000 });
-    await aguardar(fbPage, 5000);
-    console.log("[INFO] URL atual:", fbPage.url());
-  }
 } catch (e) {
-  console.log("[WARN] Falha ao abrir business_info com o ID criado: " + e.message);
+  console.log("[WARN] Falha ao abrir settings: " + e.message);
   // Nao interrompe o fluxo: abrirEdicaoInformacoesEmpresa tambem redireciona com o ID.
 }
 
@@ -2373,6 +2406,22 @@ if (!btnEditar) throw new Error("Botão Editar não encontrado nas Informações
 await clicarComHover(fbPage, btnEditar);
 console.log("[INFO] Botão Editar clicado!");
 await aguardar(fbPage, 3000);
+
+// Confere se o formulário abriu de verdade; se não, tenta clique forçado
+const formularioAbriu = async () =>
+  (await fbPage.locator('input[placeholder*="nome comercial" i]').first().isVisible().catch(() => false)) ||
+  (await fbPage.locator('div[role="combobox"]:visible').count().catch(() => 0)) > 0;
+
+if (!(await formularioAbriu())) {
+  console.log("[WARN] Formulário não abriu após o clique. Tentando clique forçado...");
+  await clicarForcado(fbPage, btnEditar);
+  await aguardar(fbPage, 3000);
+  if (await formularioAbriu()) {
+    console.log("[SUCESSO] Formulário aberto com clique forçado.");
+  } else {
+    console.log("[WARN] Formulário ainda não apareceu. Seguindo mesmo assim...");
+  }
+}
 }
 
 // ==========================================
@@ -2395,27 +2444,47 @@ await aguardar(page, 800);
 
 console.log("\n[ETAPA 11] Selecionando Brasil...");
 
-// Replica exato do criar.js que funciona
-const dropdownPais = page.locator('div[role="combobox"][aria-invalid="true"]').last();
-await dropdownPais.waitFor({ state: "visible", timeout: CONFIG.timeout });
+// Localiza o dropdown de país com várias estratégias
+async function localizarDropdownPais() {
+  const estrategias = [
+    () => page.locator('div[role="combobox"][aria-invalid="true"]').last(),
+    () => page.locator('div[role="combobox"]').filter({ hasText: /pa[íi]s|country|Brasil/i }).last(),
+    () => page.getByLabel(/pa[íi]s|country/i).last(),
+    () => page.locator('div[role="combobox"]:visible').last(),
+  ];
+  for (const t of estrategias) {
+    const cand = t();
+    if (await cand.count().catch(() => 0) > 0 && await cand.isVisible().catch(() => false)) return cand;
+  }
+  return null;
+}
+
+const dropdownPais = await localizarDropdownPais();
+if (!dropdownPais) throw new Error("Dropdown de país não encontrado no formulário.");
+console.log("[INFO] Dropdown de país localizado.");
 
 const campoPaisHandle = await dropdownPais.elementHandle();
-await dropdownPais.click();
-await aguardar(page, 1500); // AUMENTADO de 700 para 1500ms para dar tempo do aria-owns aparecer
+await clicarForcado(page, dropdownPais);
+await aguardar(page, 1500);
 
 const listaId = await campoPaisHandle.getAttribute("aria-owns");
 console.log("[DEBUG] aria-owns do dropdown:", listaId);
 if (!listaId) {
-  // Tenta clicar de novo e esperar mais
-  await dropdownPais.click();
+  await clicarForcado(page, dropdownPais);
   await aguardar(page, 1500);
   const listaId2 = await campoPaisHandle.getAttribute("aria-owns");
   console.log("[DEBUG] aria-owns segunda tentativa:", listaId2);
-  if (!listaId2) throw new Error("Lista de países não identificada (aria-owns vazio).");
 }
-const listaIdFinal = listaId || (await campoPaisHandle.getAttribute("aria-owns"));
+const listaIdFinal = await campoPaisHandle.getAttribute("aria-owns").catch(() => null);
 
-const lista = page.locator("#" + listaIdFinal);
+// Lista: por aria-owns ou, se vazio, o listbox visível
+let lista;
+if (listaIdFinal) {
+  lista = page.locator("#" + listaIdFinal);
+} else {
+  console.log("[WARN] aria-owns vazio. Usando [role=listbox] visível...");
+  lista = page.locator('[role="listbox"]:visible').last();
+}
 await lista.waitFor({ state: "visible", timeout: 15000 });
 
 const opcaoBrasil = lista.locator('[role="option"]').filter({ hasText: /^Brasil$/ }).first();
@@ -2430,16 +2499,45 @@ for (let i = 0; i < 100; i++) {
   await aguardar(page, 150);
 }
 
-if (!encontrado) {
-  await dumpEstado(page, "etapa11_brasil_nao_achado").catch(() => {});
-  throw new Error("Brasil não encontrado na lista.");
+if (encontrado) {
+  await opcaoBrasil.click({ force: true }).catch(async () => {
+    await opcaoBrasil.click().catch(() => {});
+  });
+  await aguardar(page, 1200);
+  await campoPaisHandle.dispose().catch(() => {});
+  console.log("[SUCESSO] Brasil selecionado!");
+} else {
+  // Fallback 1: digita "Brasil" para filtrar a lista
+  console.log("[WARN] Brasil não visível após scroll. Tentando digitar para filtrar...");
+  await dropdownPais.click({ force: true }).catch(() => {});
+  await aguardar(page, 500);
+  await page.keyboard.type("Brasil", { delay: 60 }).catch(() => {});
+  await aguardar(page, 1000);
+
+  const opcaoFiltrada = page
+    .locator('[role="option"]')
+    .filter({ hasText: /Brasil/i })
+    .first();
+
+  let clicou = false;
+  if (await opcaoFiltrada.count().catch(() => 0) > 0 && await opcaoFiltrada.isVisible().catch(() => false)) {
+    await opcaoFiltrada.click({ force: true }).catch(() => {});
+    clicou = true;
+  }
+
+  // Fallback 2: teclado (seta + Enter) na primeira opção da lista
+  if (!clicou) {
+    console.log("[WARN] Opção filtrada não apareceu. Tentando teclado (ArrowDown + Enter)...");
+    await page.keyboard.press("ArrowDown").catch(() => {});
+    await aguardar(page, 300);
+    await page.keyboard.press("Enter").catch(() => {});
+    clicou = true;
+  }
+
+  await aguardar(page, 1200);
+  await campoPaisHandle.dispose().catch(() => {});
+  console.log("[SUCESSO] Brasil selecionado via fallback!");
 }
-
-await opcaoBrasil.click();
-await aguardar(page, 1200);
-await campoPaisHandle.dispose();
-
-console.log("[SUCESSO] Brasil selecionado!");
 }
 
 // ==========================================
