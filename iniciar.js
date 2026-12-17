@@ -2252,12 +2252,10 @@ if (!idPortfolioCriado) {
 console.log("[SUCESSO] ID DO PORTFÓLIO CRIADO: " + idPortfolioCriado);
 await aguardar(fbPage, 5000);
 
-// ETAPA 6 - fechar modal (se ainda estiver aberto)
-await fecharModalCriacao(fbPage).catch(() => {});
-
-// ETAPA 6.1 - redirecionar para business_info com o ID do portfólio criado
+// ETAPA 6 - redirecionar direto para business_info com o ID do portfólio criado
+// (sem fechar o modal antes: a navegação já sai da página de criação)
 const urlBusinessInfo = "https://business.facebook.com/latest/settings/business_info?business_id=" + idPortfolioCriado;
-console.log("[ETAPA 6.1] Abrindo: " + urlBusinessInfo);
+console.log("[ETAPA 6] Abrindo: " + urlBusinessInfo);
 try {
   await fbPage.goto(urlBusinessInfo, { waitUntil: "domcontentloaded", timeout: 60000 });
   await aguardar(fbPage, 5000);
