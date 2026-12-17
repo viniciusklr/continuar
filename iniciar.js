@@ -1966,22 +1966,33 @@ try {
   if (inputsVisiveis.length >= 4) {
     const valores = await Promise.all(inputsVisiveis.map(async (inp) => {
       const v = await inp.inputValue().catch(() => "");
-      return (v || "").trim();
+      return (v || "").replace(/s+/g, " ").trim().toLowerCase();
     }));
-    const idxNome = valores.indexOf(nomeLimpo);
-    if (idxNome >= 0 && idxNome + 3 < valores.length) {
+
+    // Acha o input do nome: compara normalizado; se não achar, usa o placeholder Jasper.
+    let idxNome = valores.indexOf(nomeLimpo.replace(/s+/g, " ").trim().toLowerCase());
+    if (idxNome < 0) {
+      for (let i = 0; i < inputsVisiveis.length; i++) {
+        const ph = await inputsVisiveis[i].getAttribute("placeholder").catch(() => "");
+        if ((ph || "").includes("Jasper")) { idxNome = i; break; }
+      }
+    }
+
+    if (idxNome >= 0 && idxNome + 3 < inputsVisiveis.length) {
       if (menuOk) {
-        // Fluxo normal: garante nome + sobrenome e e-mail.
+        // Fluxo normal: preenche nome + sobrenome e garante o e-mail (igual ao criar.js).
         const pessoaFallback = gerarNomeHumano();
-        if (!valores[idxNome + 1]) await inputsVisiveis[idxNome + 1].fill(pessoaFallback.primeiro).catch(() => {});
-        if (!valores[idxNome + 2]) await inputsVisiveis[idxNome + 2].fill(pessoaFallback.sobrenome).catch(() => {});
-        if (!valores[idxNome + 3]) await inputsVisiveis[idxNome + 3].fill(emailAleatorio).catch(() => {});
-        console.log("[INFO] Fallback por índice aplicado (nome/sobrenome/e-mail, se estavam vazios).");
+        await inputsVisiveis[idxNome + 1].fill(pessoaFallback.primeiro).catch(() => {});
+        await inputsVisiveis[idxNome + 2].fill(pessoaFallback.sobrenome).catch(() => {});
+        await inputsVisiveis[idxNome + 3].fill(emailAleatorio).catch(() => {});
+        console.log("[INFO] Fallback por índice aplicado: nome '" + pessoaFallback.primeiro + "', sobrenome '" + pessoaFallback.sobrenome + "', e-mail '" + emailAleatorio + "'.");
       } else {
         // Menu não encontrado: pula nome/sobrenome da pessoa — só garante o e-mail.
         if (!valores[idxNome + 3]) await inputsVisiveis[idxNome + 3].fill(emailAleatorio).catch(() => {});
         console.log("[INFO] Fallback por índice aplicado (apenas e-mail, se estava vazio).");
       }
+    } else {
+      console.log("[WARN] Fallback por índice: input do nome não localizado (idxNome=" + idxNome + ", total=" + inputsVisiveis.length + ").");
     }
   }
 } catch (e) {
