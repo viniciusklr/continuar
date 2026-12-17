@@ -1970,9 +1970,18 @@ try {
     }));
     const idxNome = valores.indexOf(nomeLimpo);
     if (idxNome >= 0 && idxNome + 3 < valores.length) {
-      // Pula nome/sobrenome da pessoa — só garante o e-mail aleatório.
-      if (!valores[idxNome + 3]) await inputsVisiveis[idxNome + 3].fill(emailAleatorio).catch(() => {});
-      console.log("[INFO] Fallback por índice aplicado (apenas e-mail, se estava vazio).");
+      if (menuOk) {
+        // Fluxo normal: garante nome + sobrenome e e-mail.
+        const pessoaFallback = gerarNomeHumano();
+        if (!valores[idxNome + 1]) await inputsVisiveis[idxNome + 1].fill(pessoaFallback.primeiro).catch(() => {});
+        if (!valores[idxNome + 2]) await inputsVisiveis[idxNome + 2].fill(pessoaFallback.sobrenome).catch(() => {});
+        if (!valores[idxNome + 3]) await inputsVisiveis[idxNome + 3].fill(emailAleatorio).catch(() => {});
+        console.log("[INFO] Fallback por índice aplicado (nome/sobrenome/e-mail, se estavam vazios).");
+      } else {
+        // Menu não encontrado: pula nome/sobrenome da pessoa — só garante o e-mail.
+        if (!valores[idxNome + 3]) await inputsVisiveis[idxNome + 3].fill(emailAleatorio).catch(() => {});
+        console.log("[INFO] Fallback por índice aplicado (apenas e-mail, se estava vazio).");
+      }
     }
   }
 } catch (e) {
