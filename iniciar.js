@@ -2111,42 +2111,38 @@ const aoReceberResposta = async (response) => {
     const friendlyName = (request.headers()["x-fb-friendly-name"] || "") + "";
     const corpoReq = request.postData() || "";
 
-    // Detecta qualquer requisição de criação/conta de negócio (GraphQL ou create_account normal)
-    const ehCriacao =
-      url.includes("business/create_account/") ||
-      url.includes("/business/create_account/") ||
-      url.includes("duplication_detection") ||
-      url.includes("/api/graphql/") &&
+    // Mesma lógica do criar.js: só a mutation GraphQL de criação do portfólio.
+    const ehGraphQL = url.includes("/api/graphql/");
+    const ehMutationCriacao =
+      ehGraphQL &&
       (friendlyName.includes("useBusinessCreationMutation") ||
         friendlyName.includes("BusinessCreation") ||
         friendlyName.includes("CreateBusiness") ||
         friendlyName.includes("create_business") ||
         corpoReq.includes("bizkit_create_business") ||
         corpoReq.includes("useBusinessCreationMutation"));
-    if (!ehCriacao) return;
+    const ehCreateAccount = !ehGraphQL && url.includes("business/create_account/");
+    if (!ehMutationCriacao && !ehCreateAccount) return;
 
     console.log("[INFO] Requisição de criação detectada: " + friendlyName + " (status " + response.status() + ")");
     criacaoRespostaRecebida = true;
 
-    // 1) Tenta extrair o business_id da própria URL (ex.: ...create_account/?business_id=...)
-    const mUrl = url.match(/[?&]business_id=(\d{8,})/);
-    if (mUrl) {
-      idPortfolioCriado = mUrl[1];
-      console.log("[SUCESSO] ID capturado da URL: " + idPortfolioCriado);
-      return;
-    }
-
-    // 2) Tenta ler o corpo JSON da resposta
+    // 1) Corpo JSON da resposta primeiro (mesma fonte do criar.js: data.bizkit_create_business.id)
     let dados = null;
     try { dados = await response.json().catch(() => null); } catch (e) {}
 
-    // 2a) Se for JSON, busca o ID nos campos conhecidos
     if (dados) {
+      const idBizkit = dados?.data?.bizkit_create_business?.id;
+      if (idBizkit) {
+        idPortfolioCriado = String(idBizkit);
+        console.log("[SUCESSO] ID capturado do GraphQL (bizkit_create_business.id): " + idPortfolioCriado);
+        return;
+      }
+
       const acharId = (obj) => {
         if (!obj || typeof obj !== "object") return null;
         if (obj.bizkit_create_business && obj.bizkit_create_business.id) return String(obj.bizkit_create_business.id);
         if (obj.business && obj.business.id) return String(obj.business.id);
-        if (obj.id && typeof obj.id === "string" && /^\d{8,}$/.test(obj.id)) return obj.id;
         if (obj.payload && typeof obj.payload === "string") {
           const mPayload = obj.payload.match(/[?&]business_id=(\d{8,})/);
           if (mPayload) return mPayload[1];
@@ -2164,7 +2160,15 @@ const aoReceberResposta = async (response) => {
       }
     }
 
-    // 3) Se a resposta não foi JSON (ex.: create_account com payload textual), tenta pegar o texto bruto
+    // 2) URL da requisição (ex.: create_account/?business_id=...) só se o JSON não tiver o ID
+    const mUrl = url.match(/[?&]business_id=(\d{8,})/);
+    if (mUrl) {
+      idPortfolioCriado = mUrl[1];
+      console.log("[SUCESSO] ID capturado da URL: " + idPortfolioCriado);
+      return;
+    }
+
+    // 3) Texto bruto (ex.: create_account com payload textual)
     try {
       const textoResp = await response.text().catch(() => "");
       if (textoResp) {
@@ -2182,7 +2186,6 @@ const aoReceberResposta = async (response) => {
     console.log("[WARN] Erro ao processar resposta da criação: " + e.message);
   }
 };
-
 fbPage.on("response", aoReceberResposta);
 const pararMonitoramento = () => {
   try { fbPage.off("response", aoReceberResposta); } catch (e) {}
@@ -2203,22 +2206,6 @@ let ultimoAviso = 0;
 
 while (Date.now() < janelaLimite) {
   if (idPortfolioCriado) break;
-
-  // Fallback: ID pode vir na URL após a criação (business_id=...)
-  try {
-    const m = fbPage.url().match(/[?&]business_id=(\d{8,})/);
-    if (m) {
-      idPortfolioCriado = m[1];
-      console.log("[SUCESSO] ID capturado da URL: " + idPortfolioCriado);
-      break;
-    }
-    const m2 = fbPage.url().match(/[?&]global_scope_id=(\d{8,})/);
-    if (m2 && fbPage.url().includes("business")) {
-      idPortfolioCriado = m2[1];
-      console.log("[SUCESSO] ID capturado da URL (global_scope_id): " + idPortfolioCriado);
-      break;
-    }
-  } catch (e) {}
 
   if (await limiteNegociosVisivel(fbPage)) {
     console.log("\n[LIMITE] Texto detectado: \"Limite atingido para o número de negócios\"");
@@ -2243,10 +2230,22 @@ if (!idPortfolioCriado) {
     return { fbPage, idPortfolioCriado: null, limiteAtingido: true };
   }
 
-  if (criacaoRespostaRecebida) {
+  // Último recurso: ID na URL da página (após a criação ela costuma carregar business_id/global_scope_id)
+  try {
+    const m = fbPage.url().match(/[?&]business_id=(\d{8,})/);
+    const m2 = fbPage.url().match(/[?&]global_scope_id=(\d{8,})/);
+    if (m || m2) {
+      idPortfolioCriado = (m || m2)[1];
+      console.log("[WARN] ID do GraphQL não capturado. Usando ID da URL como último recurso: " + idPortfolioCriado);
+    }
+  } catch (e) {}
+
+  if (!idPortfolioCriado && criacaoRespostaRecebida) {
     throw new Error("Requisição da conta criada respondeu, mas o ID do portfólio não foi encontrado no JSON.");
   }
-  throw new Error("ID do portfólio não encontrado (nenhuma requisição de criação com ID dentro do tempo esperado).");
+  if (!idPortfolioCriado) {
+    throw new Error("ID do portfólio não encontrado (nenhuma requisição de criação com ID dentro do tempo esperado).");
+  }
 }
 
 console.log("[SUCESSO] ID DO PORTFÓLIO CRIADO: " + idPortfolioCriado);
