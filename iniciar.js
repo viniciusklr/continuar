@@ -2244,15 +2244,21 @@ await aguardar(fbPage, 5000);
 // ETAPA 6 - fechar modal (se ainda estiver aberto)
 await fecharModalCriacao(fbPage).catch(() => {});
 
-// ETAPA 6.1 - abrir o link de configurações após capturar o ID criado
-const urlSettings = "https://business.facebook.com/latest/settings/";
-console.log("[ETAPA 6.1] Abrindo: " + urlSettings);
+// ETAPA 6.1 - redirecionar para business_info com o ID do portfólio criado
+const urlBusinessInfo = "https://business.facebook.com/latest/settings/business_info?business_id=" + idPortfolioCriado;
+console.log("[ETAPA 6.1] Abrindo: " + urlBusinessInfo);
 try {
-  await fbPage.goto(urlSettings, { waitUntil: "domcontentloaded", timeout: 60000 });
+  await fbPage.goto(urlBusinessInfo, { waitUntil: "domcontentloaded", timeout: 60000 });
   await aguardar(fbPage, 5000);
   console.log("[INFO] URL atual:", fbPage.url());
+  if (!fbPage.url().includes("business_info")) {
+    console.log("[WARN] URL confirmada não contém business_info. Tentando de novo...");
+    await fbPage.goto(urlBusinessInfo, { waitUntil: "domcontentloaded", timeout: 60000 });
+    await aguardar(fbPage, 5000);
+    console.log("[INFO] URL atual:", fbPage.url());
+  }
 } catch (e) {
-  console.log("[WARN] Falha ao abrir settings: " + e.message);
+  console.log("[WARN] Falha ao abrir business_info com o ID criado: " + e.message);
   // Nao interrompe o fluxo: abrirEdicaoInformacoesEmpresa tambem redireciona com o ID.
 }
 
@@ -4933,7 +4939,7 @@ return ddd;
 // NOVA ETAPA: CRIAR CONTA DE ANÚNCIOS
 // ==========================================
 
-async function criarContaAnuncios(page) {
+async function criarContaAnuncios(page, empresa) {
 console.log("\n==========================================");
 console.log("[ETAPA] CRIAR CONTA DE ANÚNCIOS");
 console.log("==========================================");
@@ -5118,11 +5124,12 @@ await inputNomeConta.scrollIntoViewIfNeeded().catch(() => {});
 await aguardar(page, 300);
 await inputNomeConta.click({ force: true, timeout: 15000 }).catch(() => {});
 await aguardar(page, 300);
+const nomeContaAnuncios = limparNomeEmpresa(empresa?.nomeEmpresa) || "CA 01";
 await inputNomeConta.fill("").catch(() => {});
-await inputNomeConta.type("CA 01", { delay: 60 }).catch(async () => {
-  await inputNomeConta.fill("CA 01");
+await inputNomeConta.type(nomeContaAnuncios, { delay: 60 }).catch(async () => {
+  await inputNomeConta.fill(nomeContaAnuncios);
 });
-console.log("[SUCESSO] Nome 'CA 01' preenchido");
+console.log("[SUCESSO] Nome '" + nomeContaAnuncios + "' preenchido");
 await aguardar(page, 2000);
 
 // 7) Selecionar fuso horário "(GMT-03:00) America/Sao Paulo"
@@ -6133,7 +6140,7 @@ while (true) {
     await fbPage.bringToFront().catch(() => {});
     await aguardar(fbPage, 1500);
 
-    await criarContaAnuncios(fbPage);
+    await criarContaAnuncios(fbPage, empresaEncontrada);
 
     console.log("\n==========================================");
     console.log("[SUCESSO] CICLO " + ciclo + " CONCLUÍDO!");
