@@ -3639,7 +3639,8 @@ async function selecionarRadioDocumento(page) {
   const total = await radios.count();
 
   if (!total) {
-    throw new Error("Nenhum radio encontrado na etapa de documento.");
+    console.log("[WARN] Nenhum radio encontrado na etapa de documento. Pulando esta seleção...");
+    return false;
   }
 
   // Mapeia índice -> rótulo (texto apontado por aria-labelledby)
@@ -3750,7 +3751,8 @@ async function selecionarRadioDocumento(page) {
   }
 
   if (!escolhido) {
-    throw new Error("Radio \"Sim\" do documento não encontrado.");
+    console.log("[WARN] Radio \"Sim\" do documento não encontrado. Pulando esta seleção...");
+    return false;
   }
 
   await escolhido.scrollIntoViewIfNeeded();
@@ -3774,6 +3776,7 @@ async function selecionarRadioDocumento(page) {
   );
 
   console.log("[SUCESSO] Radio \"Sim\" do documento selecionado!");
+  return true;
 }
 
 async function selecionarDocumentoEEnviarPDF(page, pdfPath) {
@@ -4410,6 +4413,181 @@ async function selecionarMinhaEmpresaNaoLista(page) {
   throw new Error("Não foi possível selecionar \"Minha empresa não está na lista\".");
 }
 
+// ==========================================
+// DETECÇÃO DA ETAPA ATUAL PELO NOME NA TELA
+// (as etapas podem mudar de ordem)
+// ==========================================
+
+const ETAPAS_VERIFICACAO = [
+  { chave: "documento", regex: /carregar documentos/i },
+  { chave: "empresa",   regex: /selecione sua empresa/i },
+  { chave: "smsEscolha", regex: /verifique com um documento e uma verifica[çc][ãa]o de conex[ãa]o/i },
+];
+
+/**
+ * Lê o texto visível da página e devolve a chave da etapa atual:
+ * "documento", "empresa", "smsEscolha", "telefone", "sms" (tela final) ou null.
+ * A ordem de prioridade evita confundir etapas que compartilham textos.
+ */
+async function detectarEtapaAtual(page) {
+  // Tela final: botão Enviar SMS visível
+  const btnEnviarSMS = page.locator('div[role="button"][aria-label="Enviar SMS"]').last();
+  if (await btnEnviarSMS.isVisible().catch(() => false)) return "sms";
+
+  const texto = await page.evaluate(() => {
+    const visivel = (el) => {
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    };
+    return [...document.querySelectorAll('h1, h2, h3, span, div[role="heading"], [role="dialog"]')]
+      .filter(visivel)
+      .map((el) => el.innerText || "")
+      .join(" \n ");
+  }).catch(() => "");
+
+  const achada = ETAPAS_VERIFICACAO.find((e) => e.regex.test(texto));
+  if (achada) return achada.chave;
+
+  // Etapa de telefone: campo de telefone visível
+  const campoTelefone = await localizarCampoTelefoneFormulario(page).catch(() => null);
+  if (campoTelefone) return "telefone";
+
+  // Etapa de escolha do SMS (opção visível)
+  const opcaoSMS = page.locator('div[role="button"]').filter({ hasText: "Mensagem de texto (SMS)" }).last();
+  if (await opcaoSMS.isVisible().catch(() => false)) return "smsEscolha";
+
+  return null;
+}
+
+// ==========================================
+// EXECUÇÃO DAS ETAPAS PELO NOME NA TELA
+// ==========================================
+
+// Executa a etapa de "Selecione sua empresa" (minha empresa não está na lista).
+async function executarEtapaEmpresa(page) {
+  await selecionarMinhaEmpresaNaoLista(page);
+
+  // DESAFIO HUMANO / VERIFY (SE APARECER)
+  await tratarRecaptchaVerify(page);
+
+  await clicarBotaoAvancarGordinho(page, "BOTÃO GORDINHO AVANÇAR (EMPRESA)", 3000);
+
+  // DESAFIO HUMANO / VERIFY (SE APARECER)
+  await tratarRecaptchaVerify(page);
+}
+
+// Executa a etapa de telefone (número já presente) e avança.
+async function executarEtapaTelefone(page, opcoes = {}) {
+  await avancarDaEtapaTelefone(page, {
+    trocarNumero: opcoes.trocarNumeroNoPasso5
+  });
+
+  // DESAFIO HUMANO / VERIFY (SE APARECER)
+  await tratarRecaptchaVerify(page);
+}
+
+// Executa a etapa de "Verifique com um documento e uma verificação de conexão"
+// (seleciona Mensagem de texto SMS e avança).
+async function executarEtapaVerificacaoConexao(page) {
+  console.log("\n==========================================");
+  console.log("[ETAPA] MENSAGEM DE TEXTO (SMS)");
+  console.log("==========================================");
+
+  const opcaoSMS = page.locator('div[role="button"]').filter({
+    hasText: "Mensagem de texto (SMS)"
+  }).last();
+
+  await aguardarAparecerEClicar(page, opcaoSMS, "MENSAGEM DE TEXTO (SMS)", 3000);
+
+  await aguardarRadioSelecionado(opcaoSMS, "Mensagem de texto (SMS)");
+
+  await aguardar(page, 1000);
+
+  await clicarBotaoAvancarGordinho(page, "BOTÃO GORDINHO AVANÇAR (VERIFICAÇÃO)", 3000);
+
+  // DESAFIO HUMANO / VERIFY (SE APARECER)
+  await tratarRecaptchaVerify(page);
+}
+
+// Executa a etapa de "Carregar documentos" (envia o PDF e avança).
+async function executarEtapaDocumento(page, pdfProvider) {
+  console.log("\n==========================================");
+  console.log("[ETAPA 18] SELECIONAR DOCUMENTO E ENVIAR PDF");
+  console.log("==========================================");
+
+  const pdfPath = await pdfProvider();
+
+  console.log("[INFO] Voltando para a aba do Facebook (verificacao) para selecionar o documento...");
+  await ativarAba(page);
+  await page.bringToFront().catch(() => {});
+  await aguardar(page, 800);
+
+  await selecionarDocumentoEEnviarPDF(page, pdfPath);
+
+  // DESAFIO HUMANO / VERIFY (SE APARECER)
+  await tratarRecaptchaVerify(page);
+}
+
+// Laço: lê o nome da etapa na tela e executa a ação correspondente
+// até chegar na tela de Enviar SMS (ou o limite de rodadas).
+async function executarEtapasPorNome(page, cnpjFormatado, pdfProvider, opcoes = {}) {
+  const MAX_RODADAS = 12;
+  let etapaDocumentoFeita = false;
+  let ultimaChave = null;
+  let repetidas = 0;
+
+  for (let rodada = 1; rodada <= MAX_RODADAS; rodada++) {
+    const chave = await detectarEtapaAtual(page);
+
+    console.log("[INFO] Rodada " + rodada + "/" + MAX_RODADAS + " - etapa detectada: " + (chave || "desconhecida"));
+
+    // Chegou na tela final (Enviar SMS): para aqui.
+    if (chave === "sms") {
+      console.log("[SUCESSO] Tela de Enviar SMS alcançada.");
+      break;
+    }
+
+    // Mesma etapa repetida várias vezes seguidas: evita loop infinito.
+    if (chave && chave === ultimaChave) repetidas++;
+    else repetidas = 0;
+    ultimaChave = chave;
+
+    try {
+      if (chave === "empresa") {
+        await executarEtapaEmpresa(page);
+      } else if (chave === "telefone") {
+        await executarEtapaTelefone(page, opcoes);
+      } else if (chave === "smsEscolha") {
+        await executarEtapaVerificacaoConexao(page);
+      } else if (chave === "documento") {
+        if (etapaDocumentoFeita) {
+          console.log("[WARN] Etapa de documento já foi executada. Avançando...");
+          await clicarBotaoAvancarGordinho(page, "AVANÇAR (DOCUMENTO REPETIDO)", 2000);
+        } else {
+          await executarEtapaDocumento(page, pdfProvider);
+          etapaDocumentoFeita = true;
+          ESTADO.documentoEnviadoNestaRodada = true;
+        }
+      } else {
+        // Etapa não reconhecida: tenta avançar e segue
+        console.log("[WARN] Etapa não reconhecida. Tentando avançar...");
+        await clicarBotaoAvancarGordinho(page, "AVANÇAR (ETAPA DESCONHECIDA)", 2000);
+      }
+    } catch (e) {
+      console.log("[WARN] Falha ao executar a etapa '" + (chave || "desconhecida") + "': " + e.message);
+      await dumpEstado(page, "falha_etapa_" + (chave || "desconhecida")).catch(() => {});
+      // Tenta avançar para não travar o fluxo
+      await clicarBotaoAvancarGordinho(page, "AVANÇAR (APÓS FALHA)", 2000).catch(() => {});
+    }
+
+    // Desafio humano pode aparecer entre etapas
+    await tratarRecaptchaVerify(page);
+    await aguardar(page, 1500);
+  }
+
+  return page;
+}
+
 async function executarPasso5Ao18(page, cnpjFormatado, pdfProvider, opcoes = {}) {
 
   // ==========================================
@@ -4447,6 +4625,59 @@ async function executarPasso5Ao18(page, cnpjFormatado, pdfProvider, opcoes = {})
   // ==========================================
 
   await clicarAvancar(page, 1, 4000);
+
+  // DESAFIO HUMANO / VERIFY (SE APARECER)
+  await tratarRecaptchaVerify(page);
+
+  // ==========================================
+  // ETAPAS SEGUINTES - SEGUE PELO NOME NA TELA
+  // (a ordem muda, então cada etapa é detectada antes de executar)
+  // ==========================================
+
+  await executarEtapasPorNome(page, cnpjFormatado, pdfProvider, opcoes);
+
+  // ==========================================
+  // ETAPA 19 - ENVIAR SMS
+  // ==========================================
+
+  // Se a etapa do documento não enviou o PDF por algum motivo, envia agora.
+  if (!ESTADO.documentoEnviadoNestaRodada) {
+    await executarEtapaDocumento(page, pdfProvider).catch((e) => {
+      console.log("[WARN] Não foi possível enviar o documento antes do SMS: " + e.message);
+    });
+  }
+
+  await clicarEnviarSMS(page);
+
+  // DESAFIO HUMANO / VERIFY (SE APARECER)
+  await tratarRecaptchaVerify(page);
+
+  // ==========================================
+  // ETAPA 20 - AGUARDAR CÓDIGO E AVANÇAR
+  // ==========================================
+
+  const resultadoSMS = await tratarCodigoSMS(
+    ESTADO.context,
+    page,
+    ESTADO.paginaVirtual || null,
+    ESTADO.linhaNumero || null
+  );
+
+  page = resultadoSMS.page;
+
+  if (!resultadoSMS.codigo) {
+    console.log("[WARN] Código SMS não recebido. Encerrando sem confirmar a verificação.");
+    return page;
+  }
+
+  await tratarRecaptchaVerify(page);
+  await tratarRecaptchaVerify(page);
+
+  return page;
+}
+
+// (código antigo abaixo desativado)
+async function executarPasso5Ao18Antigo(page, cnpjFormatado, pdfProvider, opcoes = {}) {
 
   // DESAFIO HUMANO / VERIFY (SE APARECER)
   await tratarRecaptchaVerify(page);
