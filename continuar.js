@@ -4668,18 +4668,34 @@ async function executarEtapaTipoEmpresa(page) {
   await clicarBotaoAvancarGordinho(page, "BOTÃO GORDINHO AVANÇAR (TIPO EMPRESA)", 3000);
 }
 
-// "Adicionar dados da empresa": preenche o CNPJ e avança.
+// "Adicionar dados da empresa":
+// - se a tela pedir endereço ("Adicione o endereço da organização"), só avança;
+// - senão, preenche o CNPJ e avança.
 async function executarEtapaDadosEmpresa(page, cnpjFormatado) {
   console.log("");
   console.log("==========================================");
-  console.log("[ETAPA] ADICIONAR DADOS DA EMPRESA (CNPJ)");
+  console.log("[ETAPA] ADICIONAR DADOS DA EMPRESA");
   console.log("==========================================");
+
+  const pedindoEndereco = await page
+    .getByText(/adicione o endere[çc]o da organiza[çc][ãa]o|endere[çc]o/i)
+    .last()
+    .isVisible()
+    .catch(() => false);
+
+  if (pedindoEndereco) {
+    console.log("[INFO] Tela de endereço detectada. Apenas avançando...");
+    await clicarBotaoAvancarGordinho(page, "BOTÃO GORDINHO AVANÇAR (ENDEREÇO)", 3000);
+    return;
+  }
 
   if (!cnpjFormatado) {
     console.log("[WARN] CNPJ não informado nesta rodada. Apenas avançando...");
     await clicarBotaoAvancarGordinho(page, "BOTÃO GORDINHO AVANÇAR (DADOS EMPRESA)", 3000);
     return;
   }
+
+  console.log("[INFO] Tela de CNPJ detectada. Preenchendo...");
 
   const campo = page.locator('input[type="text"][aria-describedby]').first();
 
