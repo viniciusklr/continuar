@@ -4677,6 +4677,21 @@ async function executarEtapaDadosEmpresa(page, cnpjFormatado) {
   console.log("[ETAPA] ADICIONAR DADOS DA EMPRESA");
   console.log("==========================================");
 
+  // "Adicionar dados da empresa" + "Informações de contato" na mesma tela:
+  // cola o número do número virtual e avança.
+  const pedindoContato = await page
+    .getByText(/informa[çc][õo]es de contato/i)
+    .last()
+    .isVisible()
+    .catch(() => false);
+
+  if (pedindoContato) {
+    console.log("[INFO] Tela de contato detectada. Colando o número virtual...");
+    await avancarDaEtapaTelefone(page, { trocarNumero: true });
+    await tratarRecaptchaVerify(page);
+    return;
+  }
+
   const pedindoEndereco = await page
     .getByText(/adicione o endere[çc]o da organiza[çc][ãa]o|endere[çc]o/i)
     .last()
