@@ -4085,7 +4085,12 @@ async function atualizarTelefoneVerificacao(page, telefone) {
 async function localizarCampoTelefoneFormulario(page) {
   const inicio = Date.now();
 
+  // 1) estrategia estavel: input de telefone
+  const porTipo = page.locator('input[inputmode="tel"], input[autocomplete="tel"], input[type="tel"]').first();
+
   while (Date.now() - inicio < 20000) {
+    if (await porTipo.isVisible().catch(() => false)) return porTipo;
+
     const inputs = page.locator('input[type="text"]');
     const total = await inputs.count();
 
@@ -4101,7 +4106,7 @@ async function localizarCampoTelefoneFormulario(page) {
       const valor = (await elemento.inputValue().catch(() => "")) || "";
 
       // aceita com e sem DDI (10 a 13 dígitos)
-      if (/^\d{10,13}$/.test(valor.replace(/\D/g, ""))) {
+      if (/^[0-9]{10,13}$/.test(valor.replace(/[^0-9]/g, ""))) {
         return elemento;
       }
 
@@ -4512,6 +4517,9 @@ const ETAPAS_VERIFICACAO = [
   { chave: "documento", regex: /carregar documentos/i },
   { chave: "empresa",   regex: /selecione sua empresa/i },
   { chave: "smsEscolha", regex: /verifique com um documento e uma verifica[çc][ãa]o de conex[ãa]o/i },
+  { chave: "tipoEmpresa", regex: /selecione o tipo da sua empresa/i },
+  { chave: "dadosEmpresa", regex: /adicionar dados da empresa/i },
+  { chave: "infoContato",  regex: /informa[çc][õo]es de contato/i },
 ];
 
 /**
@@ -4523,6 +4531,10 @@ async function detectarEtapaAtual(page) {
   // Tela final: botão Enviar SMS visível
   const btnEnviarSMS = page.locator('div[role="button"][aria-label="Enviar SMS"]').last();
   if (await btnEnviarSMS.isVisible().catch(() => false)) return "sms";
+
+  // Tela de confirmacao do telefone (tambem e a tela final)
+  const textoConfirme = page.getByText(/confirme o n[uú]mero do telefone/i).last();
+  if (await textoConfirme.isVisible().catch(() => false)) return "sms";
 
   const texto = await page.evaluate(() => {
     const visivel = (el) => {
@@ -4618,10 +4630,95 @@ async function executarEtapaDocumento(page, pdfProvider) {
   await tratarRecaptchaVerify(page);
 }
 
+// "Selecione o tipo da sua empresa": marca Empresa privada e avança.
+async function executarEtapaTipoEmpresa(page) {
+  console.log("");
+  console.log("==========================================");
+  console.log("[ETAPA] SELECIONAR TIPO DA EMPRESA (PRIVADA)");
+  console.log("==========================================");
+
+  const textoEmpresa = page.getByText(
+    "Uma empresa privada, como uma Empresa de Responsabilidade Limitada (LLC).",
+    { exact: true }
+  ).first();
+
+  await textoEmpresa.waitFor({ state: "visible", timeout: CONFIG.timeout });
+
+  const empresaPrivada = textoEmpresa.locator('xpath=ancestor::*[@role="button"][1]');
+
+  await empresaPrivada.waitFor({ state: "visible", timeout: 15000 });
+
+  console.log("[INFO] Empresa privada encontrada!");
+
+  await aguardar(page, 1500);
+
+  await empresaPrivada.click({ force: true, timeout: 15000 });
+
+  console.log("[INFO] Clique em Empresa privada executado!");
+
+  await page.waitForFunction(() => {
+    return [...document.querySelectorAll('input[type="radio"]')]
+      .some(radio => radio.checked);
+  }, null, { timeout: 15000 }).catch(() => {});
+
+  console.log("[SUCESSO] Opção de empresa selecionada!");
+
+  await tratarRecaptchaVerify(page);
+
+  await clicarBotaoAvancarGordinho(page, "BOTÃO GORDINHO AVANÇAR (TIPO EMPRESA)", 3000);
+}
+
+// "Adicionar dados da empresa": preenche o CNPJ e avança.
+async function executarEtapaDadosEmpresa(page, cnpjFormatado) {
+  console.log("");
+  console.log("==========================================");
+  console.log("[ETAPA] ADICIONAR DADOS DA EMPRESA (CNPJ)");
+  console.log("==========================================");
+
+  if (!cnpjFormatado) {
+    console.log("[WARN] CNPJ não informado nesta rodada. Apenas avançando...");
+    await clicarBotaoAvancarGordinho(page, "BOTÃO GORDINHO AVANÇAR (DADOS EMPRESA)", 3000);
+    return;
+  }
+
+  const campo = page.locator('input[type="text"][aria-describedby]').first();
+
+  const apareceu = await campo
+    .waitFor({ state: "visible", timeout: 20000 })
+    .then(() => true)
+    .catch(() => false);
+
+  if (apareceu) {
+    await campo.fill(cnpjFormatado).catch(() => {});
+    await aguardar(page, 800);
+    console.log("[SUCESSO] CNPJ preenchido:", await campo.inputValue().catch(() => cnpjFormatado));
+  } else {
+    await preencherCNPJ(page, cnpjFormatado).catch((e) => {
+      console.log("[WARN] Não foi possível preencher o CNPJ: " + e.message);
+    });
+  }
+
+  await tratarRecaptchaVerify(page);
+
+  await clicarBotaoAvancarGordinho(page, "BOTÃO GORDINHO AVANÇAR (DADOS EMPRESA)", 3000);
+}
+
+// "Informações de contato": garante o número virtual no campo e avança.
+async function executarEtapaInfoContato(page, opcoes = {}) {
+  console.log("");
+  console.log("==========================================");
+  console.log("[ETAPA] INFORMAÇÕES DE CONTATO (NÚMERO)");
+  console.log("==========================================");
+
+  await avancarDaEtapaTelefone(page, { trocarNumero: true });
+
+  await tratarRecaptchaVerify(page);
+}
+
 // Laço: lê o nome da etapa na tela e executa a ação correspondente
 // até chegar na tela de Enviar SMS (ou o limite de rodadas).
 async function executarEtapasPorNome(page, cnpjFormatado, pdfProvider, opcoes = {}) {
-  const MAX_RODADAS = 12;
+  const MAX_RODADAS = 20;
   let etapaDocumentoFeita = false;
   let ultimaChave = null;
   let repetidas = 0;
@@ -4649,6 +4746,12 @@ async function executarEtapasPorNome(page, cnpjFormatado, pdfProvider, opcoes = 
         await executarEtapaTelefone(page, opcoes);
       } else if (chave === "smsEscolha") {
         await executarEtapaVerificacaoConexao(page);
+      } else if (chave === "tipoEmpresa") {
+        await executarEtapaTipoEmpresa(page);
+      } else if (chave === "dadosEmpresa") {
+        await executarEtapaDadosEmpresa(page, cnpjFormatado);
+      } else if (chave === "infoContato") {
+        await executarEtapaInfoContato(page, opcoes);
       } else if (chave === "documento") {
         if (etapaDocumentoFeita) {
           console.log("[WARN] Etapa de documento já foi executada. Avançando...");
@@ -4730,11 +4833,20 @@ async function executarPasso5Ao18(page, cnpjFormatado, pdfProvider, opcoes = {})
   // ETAPA 19 - ENVIAR SMS
   // ==========================================
 
-  // Se a etapa do documento não enviou o PDF por algum motivo, envia agora.
-  if (!ESTADO.documentoEnviadoNestaRodada) {
-    await executarEtapaDocumento(page, pdfProvider).catch((e) => {
-      console.log("[WARN] Não foi possível enviar o documento antes do SMS: " + e.message);
-    });
+  // Chegou na tela de confirmacao do telefone? Se nao, verifica de novo.
+  let chaveAtual = await detectarEtapaAtual(page);
+
+  if (chaveAtual !== "sms") {
+    console.log("[WARN] Tela de Enviar SMS ainda não apareceu (etapa: " + (chaveAtual || "desconhecida") + "). Tentando continuar...");
+
+    await executarEtapasPorNome(page, cnpjFormatado, pdfProvider, opcoes).catch(() => {});
+
+    chaveAtual = await detectarEtapaAtual(page);
+  }
+
+  if (chaveAtual !== "sms") {
+    await dumpEstado(page, "sm_sem_tela_sms");
+    throw new Error("Não foi possível chegar na tela de Enviar SMS (etapa atual: " + (chaveAtual || "desconhecida") + ").");
   }
 
   await clicarEnviarSMS(page);
