@@ -2432,6 +2432,40 @@ async function gerarNumeroVirtual(context, ddd) {
     .filter({ hasText: numeroGerado })
     .first();
 
+  // Copiar o numero (sem codigo do pais) pelo botao da linha.
+  const botaoCopiarNumero = linha
+    .locator('button[title="Copiar sem código do país"]')
+    .first();
+
+  const copiarVisivel = await botaoCopiarNumero
+    .waitFor({ state: "visible", timeout: 10000 })
+    .then(() => true)
+    .catch(() => false);
+
+  if (copiarVisivel) {
+    await botaoCopiarNumero.click({ force: true, timeout: 15000 }).catch(() => {});
+    await aguardar(paginaVirtual, 400);
+    console.log("[INFO] Botao copiar numero clicado.");
+
+    try {
+      await paginaVirtual.context()
+        .grantPermissions(["clipboard-read", "clipboard-write"])
+        .catch(() => {});
+
+      const copiado = ((await paginaVirtual.evaluate(
+        () => navigator.clipboard.readText().catch(() => "")
+      )) || "").replace(/[^0-9]/g, "");
+
+      if (copiado.length >= 10 && copiado.length <= 11) {
+        console.log("[INFO] Numero lido da area de transferencia:", copiado);
+      }
+    } catch (e) {
+      // ignora, segue com o numero lido da tabela
+    }
+  } else {
+    console.log("[WARN] Botao copiar numero nao encontrado. Seguindo com o numero da tabela.");
+  }
+
   console.log("[SUCESSO] Número gerado:", numeroGerado);
   return { numero: numeroGerado, pagina: paginaVirtual, linha };
 }
