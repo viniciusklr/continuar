@@ -2360,8 +2360,14 @@ async function gerarNumeroVirtual(context, ddd) {
 
   const seletorLinhas = SELETOR_TBODY_NUMEROS + " tr";
 
-  // Le a primeira linha da tabela e extrai o numero do texto,
-  // sem depender de data-loc internos que podem mudar no site.
+  // Mesmo seletor usado no criar.js (que funcionava nesta etapa).
+  const primeiroNumero = paginaVirtual
+    .locator(seletorLinhas)
+    .first()
+    .locator('[data-tour="activation-number"] > div > span')
+    .first();
+
+  // Fallback: texto da primeira linha, caso o data-loc interno mude.
   const primeiraLinha = paginaVirtual.locator(seletorLinhas).first();
 
   const inicioGeracao = Date.now();
@@ -2373,6 +2379,11 @@ async function gerarNumeroVirtual(context, ddd) {
   while (Date.now() - inicioGeracao < CONFIG.timeout) {
     if (paginaVirtual.isClosed()) {
       throw new Error("A aba do número virtual foi fechada durante a geração.");
+    }
+
+    if (await primeiroNumero.isVisible().catch(() => false)) {
+      numeroGerado = ((await primeiroNumero.innerText().catch(() => "")) || "").replace(/[^0-9]/g, "");
+      if (numeroGerado) break;
     }
 
     if (await primeiraLinha.isVisible().catch(() => false)) {
