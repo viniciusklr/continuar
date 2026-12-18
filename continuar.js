@@ -211,7 +211,7 @@ const MAX_TENTATIVAS_HABILITAR = 180;
 const MAX_RODADAS_ETAPA13 = 10;
 const JANELA_TENTATIVA_ETAPA13 = 5000;
 
-const SELETOR_TBODY_NUMEROS = 'tbody[data-loc="client/src/pages/StoreCatalog.tsx:838"]';
+const SELETOR_TBODY_NUMEROS = 'section[data-tour="activations-table"] tbody';
 const SELETOR_SPAN_NUMERO = '[data-tour="activation-number"] span[data-loc="client/src/pages/StoreCatalog.tsx:39"]';
 const SELETOR_BOTAO_COPIAR_SMS = '[data-tour="sms-column"] button:has(svg.lucide-copy)';
 const SELETOR_SPAN_CODIGO_SMS = '[data-tour="sms-code-received"]';
@@ -2364,7 +2364,7 @@ async function gerarNumeroVirtual(context, ddd) {
   const primeiroNumero = paginaVirtual
     .locator(seletorLinhas)
     .first()
-    .locator('[data-tour="activation-number"] > div > span')
+    .locator('[data-tour="activation-number"] > div > span').filter({ hasText: /[0-9]{8,}/ })
     .first();
 
   // Fallback: texto da primeira linha, caso o data-loc interno mude.
