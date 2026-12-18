@@ -2366,10 +2366,53 @@ async function gerarNumeroVirtual(context, ddd) {
     .locator('[data-tour="activation-number"] > div > span')
     .first();
 
-  await primeiroNumero.waitFor({ state: "visible", timeout: CONFIG.timeout });
+  const inicioGeracao = Date.now();
+  let numeroGerado = "";
+  let avisouCaptcha = false;
+  let proximoLog = 15000;
 
-  const numeroGerado = (await primeiroNumero.innerText()).replace(/\D/g, "");
-  if (!numeroGerado) throw new Error("Número não identificado na primeira linha.");
+  // Espera ativa: loga progresso, avisa sobre captcha/erro e nao "congela" em silencio.
+  while (Date.now() - inicioGeracao < CONFIG.timeout) {
+    if (paginaVirtual.isClosed()) {
+      throw new Error("A aba do número virtual foi fechada durante a geração.");
+    }
+
+    if (await primeiroNumero.isVisible().catch(() => false)) {
+      numeroGerado = ((await primeiroNumero.innerText().catch(() => "")) || "").replace(/[^0-9]/g, "");
+      if (numeroGerado) break;
+    }
+
+    const tokenCaptcha = await lerTokenCaptcha(paginaVirtual);
+    const captchaPendente = await paginaVirtual
+      .locator('iframe[src*="hcaptcha"], iframe[src*="recaptcha"], .h-captcha, #captcha-widget')
+      .first()
+      .isVisible()
+      .catch(() => false);
+
+    if ((captchaPendente && !tokenCaptcha) || (await erroCaptchaVisivel(paginaVirtual))) {
+      if (!avisouCaptcha) {
+        console.log("[WARN] Captcha (ou erro de captcha) na página do número virtual. Resolva na janela do navegador...");
+        await ativarAba(paginaVirtual);
+        avisouCaptcha = true;
+      }
+    }
+
+    const decorrido = Date.now() - inicioGeracao;
+    if (decorrido >= proximoLog) {
+      console.log("[INFO] Ainda aguardando o número aparecer... (" + Math.round(decorrido / 1000) + "s)");
+      proximoLog += 15000;
+    }
+
+    await aguardar(paginaVirtual, 1000);
+  }
+
+  if (!numeroGerado) {
+    await dumpEstado(paginaVirtual, "numero_virtual_nao_gerado");
+    throw new Error(
+      "Número virtual não apareceu em " + Math.round(CONFIG.timeout / 1000) + "s. " +
+      "Verifique saldo/captcha/limite no site do número virtual (screenshot salvo acima)."
+    );
+  }
 
   const linha = paginaVirtual
     .locator(seletorLinhas)
