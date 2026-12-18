@@ -2360,11 +2360,9 @@ async function gerarNumeroVirtual(context, ddd) {
 
   const seletorLinhas = SELETOR_TBODY_NUMEROS + " tr";
 
-  const primeiroNumero = paginaVirtual
-    .locator(seletorLinhas)
-    .first()
-    .locator('[data-tour="activation-number"] > div > span')
-    .first();
+  // Le a primeira linha da tabela e extrai o numero do texto,
+  // sem depender de data-loc internos que podem mudar no site.
+  const primeiraLinha = paginaVirtual.locator(seletorLinhas).first();
 
   const inicioGeracao = Date.now();
   let numeroGerado = "";
@@ -2377,9 +2375,13 @@ async function gerarNumeroVirtual(context, ddd) {
       throw new Error("A aba do número virtual foi fechada durante a geração.");
     }
 
-    if (await primeiroNumero.isVisible().catch(() => false)) {
-      numeroGerado = ((await primeiroNumero.innerText().catch(() => "")) || "").replace(/[^0-9]/g, "");
-      if (numeroGerado) break;
+    if (await primeiraLinha.isVisible().catch(() => false)) {
+      const textoLinha = ((await primeiraLinha.innerText().catch(() => "")) || "");
+      const achado = textoLinha.match(/[0-9]{10,14}/);
+      if (achado) {
+        numeroGerado = achado[0];
+        break;
+      }
     }
 
     const tokenCaptcha = await lerTokenCaptcha(paginaVirtual);
