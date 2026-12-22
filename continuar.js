@@ -2458,6 +2458,12 @@ async function gerarNumeroVirtual(context, ddd) {
 
       if (copiado.length >= 10 && copiado.length <= 11) {
         console.log("[INFO] Numero lido da area de transferencia:", copiado);
+      } else if (copiado.length >= 4 && copiado.length <= 8) {
+        // O botao "Copiar numero" nao deve sobrescrever o codigo SMS na area de transferencia
+        await paginaVirtual.evaluate(
+          (valor) => navigator.clipboard.writeText(valor).catch(() => {}),
+          copiado
+        ).catch(() => {});
       }
     } catch (e) {
       // ignora, segue com o numero lido da tabela
@@ -5350,10 +5356,11 @@ async function aguardarCodigoSMS(paginaVirtual, linha, timeoutMs = 120000) {
     codigo = ((await spanCodigo.innerText().catch(() => "")) || "").replace(/\D/g, "");
   }
 
+  // O Concluir costuma aparecer depois que o codigo e copiado.
   let botaoConcluir = escopo.locator(SELETOR_BOTAO_CONCLUIR).first();
 
   let concluirVisivel = await botaoConcluir
-    .waitFor({ state: "visible", timeout: 8000 })
+    .waitFor({ state: "visible", timeout: 30000 })
     .then(() => true)
     .catch(() => false);
 
@@ -5365,11 +5372,29 @@ async function aguardarCodigoSMS(paginaVirtual, linha, timeoutMs = 120000) {
       .waitFor({ state: "visible", timeout: 5000 })
       .then(() => true)
       .catch(() => false);
+
+    if (!concluirVisivel) {
+      botaoConcluir = paginaVirtual
+        .locator('button')
+        .filter({ hasText: /Concluir/i })
+        .last();
+      concluirVisivel = await botaoConcluir
+        .waitFor({ state: "visible", timeout: 5000 })
+        .then(() => true)
+        .catch(() => false);
+    }
   }
 
   if (concluirVisivel) {
     await botaoConcluir.scrollIntoViewIfNeeded().catch(() => {});
-    await botaoConcluir.click({ force: true, timeout: 15000 }).catch(() => {});
+    await botaoConcluir.click({ force: true, timeout: 15000 }).catch(async () => {
+      const caixa = await botaoConcluir.boundingBox().catch(() => null);
+      if (caixa) {
+        await paginaVirtual.mouse
+          .click(caixa.x + caixa.width / 2, caixa.y + caixa.height / 2)
+          .catch(() => {});
+      }
+    });
     await aguardar(paginaVirtual, 600);
     console.log("[SUCESSO] Concluir clicado!");
   } else {
