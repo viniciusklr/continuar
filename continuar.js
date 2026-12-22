@@ -5411,13 +5411,17 @@ async function tratarCodigoSMS(context, page, paginaVirtual, linha = null) {
   let codigo = await aguardarCodigoSMS(virtual, linhaAtual);
 
   let tentativaSMS = 1;
+  const MAX_TENTATIVAS_SMS = 4;
 
-  // Sem código: cancelar o número, reenviar SMS e tentar de novo (sem encerrar)
-  while (!codigo) {
+  // Sem código: cancelar o número, gerar outro, trocar no Facebook e tentar de novo
+  while (!codigo && tentativaSMS <= MAX_TENTATIVAS_SMS) {
     tentativaSMS++;
     ESTADO.smsFalhou = true;
 
     console.log("[INFO] Código não chegou (tentativa " + (tentativaSMS - 1) + "). Cancelando número e reenviando SMS...");
+
+    await virtual.bringToFront().catch(() => {});
+    await ativarAba(virtual);
 
     const botaoCancelar = (linhaAtual
       ? linhaAtual.locator('button[data-tour="cancel-button"]')
@@ -5430,28 +5434,47 @@ async function tratarCodigoSMS(context, page, paginaVirtual, linha = null) {
     }).then(() => true).catch(() => false);
 
     if (apareceuCancelar) {
+      await botaoCancelar.scrollIntoViewIfNeeded().catch(() => {});
       await botaoCancelar.click({ force: true, timeout: 15000 }).catch(() => {});
-      await aguardar(virtual, 1000);
+      await aguardar(virtual, 1200);
+
+      // Pode abrir um dialogo de confirmacao
+      const botaoConfirmar = virtual
+        .locator('div[role="button"], button')
+        .filter({ hasText: /^(sim|cancelar n[uú]mero|confirmar|ok)$/i })
+        .last();
+      if (await botaoConfirmar.isVisible().catch(() => false)) {
+        await botaoConfirmar.click({ force: true, timeout: 10000 }).catch(() => {});
+        await aguardar(virtual, 800);
+      }
+
       console.log("[SUCESSO] Cancelar clicado!");
     } else {
-      console.log("[INFO] Botão Cancelar não encontrado.");
+      console.log("[INFO] Botão Cancelar não encontrado. URL:", virtual.url());
+      await dumpEstado(virtual, "cancelar_nao_encontrado").catch(() => {});
     }
 
-    // Reenviar SMS no Facebook para gerar um novo código
-    await page.bringToFront().catch(() => {});
-    console.log("[INFO] Reenviando SMS (tentativa " + tentativaSMS + ")...");
+    // Troca o numero no Facebook (gera outro numero virtual) e refaz a verificacao
     try {
-      await clicarEnviarSMS(page);
+      await page.bringToFront();
+      await trocarNumeroNoPasso5(page);
+      console.log("[SUCESSO] Número trocado no formulário.");
     } catch (e) {
-      console.log("[WARN] Falha ao reenviar SMS: " + e.message + ". Aguardando antes de tentar de novo...");
-      await aguardar(page, 5000);
+      console.log("[WARN] Falha ao trocar o número: " + e.message);
     }
 
     await virtual.bringToFront().catch(() => {});
+    await ativarAba(virtual);
 
     // Linha/número novo: escopo volta para a primeira linha da tabela
     linhaAtual = null;
-    codigo = await aguardarCodigoSMS(virtual, null);
+    codigo = await aguardarCodigoSMS(virtual, null, 90000);
+  }
+
+  if (!codigo) {
+    console.log("[WARN] Código SMS não chegou após " + MAX_TENTATIVAS_SMS + " tentativas.");
+    await page.bringToFront().catch(() => {});
+    return { page, codigo: null };
   }
 
   // ==========================================
