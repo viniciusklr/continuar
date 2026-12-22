@@ -4922,7 +4922,7 @@ async function executarPasso5Ao18(page, cnpjFormatado, pdfProvider, opcoes = {})
           formatarTelefone(ESTADO.numeroAtual)
         ).then((r) => r.pdfPath);
       },
-      { trocarNumeroNoPasso5: false }
+      { trocarNumeroNoPasso5: ESTADO.smsFalhou }
     );
 
     page = segunda;
@@ -5513,18 +5513,17 @@ async function tratarCodigoSMS(context, page, paginaVirtual, linha = null) {
 
   let codigo = await aguardarCodigoSMS(virtual, linhaAtual);
 
-  let tentativaSMS = 1;
-  const MAX_TENTATIVAS_SMS = 4;
+  // ==========================================
+  // CÓDIGO NÃO CHEGOU - CANCELAR (igual ao criar.js)
+  // ==========================================
 
-  // Sem código: cancelar o número, gerar outro, trocar no Facebook e tentar de novo
-  while (!codigo && tentativaSMS <= MAX_TENTATIVAS_SMS) {
-    tentativaSMS++;
+  if (!codigo) {
     ESTADO.smsFalhou = true;
 
-    console.log("[INFO] Código não chegou (tentativa " + (tentativaSMS - 1) + "). Cancelando número e reenviando SMS...");
+    console.log("[INFO] Código não chegou em 2 minutos. Cancelando número...");
 
     await virtual.bringToFront().catch(() => {});
-    await ativarAba(virtual);
+    await ativarAba(virtual).catch(() => {});
 
     const cancelou = await cancelarNumeroVirtual(virtual, linhaAtual);
 
@@ -5533,26 +5532,8 @@ async function tratarCodigoSMS(context, page, paginaVirtual, linha = null) {
       await dumpEstado(virtual, "cancelar_nao_encontrado").catch(() => {});
     }
 
-    // Troca o numero no Facebook (gera outro numero virtual) e refaz a verificacao
-    try {
-      await page.bringToFront();
-      await trocarNumeroNoPasso5(page);
-      console.log("[SUCESSO] Número trocado no formulário.");
-    } catch (e) {
-      console.log("[WARN] Falha ao trocar o número: " + e.message);
-    }
-
-    await virtual.bringToFront().catch(() => {});
-    await ativarAba(virtual);
-
-    // Linha/número novo: escopo volta para a primeira linha da tabela
-    linhaAtual = null;
-    codigo = await aguardarCodigoSMS(virtual, null, 90000);
-  }
-
-  if (!codigo) {
-    console.log("[WARN] Código SMS não chegou após " + MAX_TENTATIVAS_SMS + " tentativas.");
     await page.bringToFront().catch(() => {});
+
     return { page, codigo: null };
   }
 
