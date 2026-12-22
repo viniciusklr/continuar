@@ -4905,8 +4905,43 @@ async function executarPasso5Ao18(page, cnpjFormatado, pdfProvider, opcoes = {})
   page = resultadoSMS.page;
 
   if (!resultadoSMS.codigo) {
-    console.log("[WARN] Código SMS não recebido. Encerrando sem confirmar a verificação.");
-    return page;
+    console.log("[WARN] Código SMS não recebido. Renovando o número e refazendo a verificação...");
+
+    const renovacao = await renovarNumeroEReexecutar(page, ESTADO.context, cnpjFormatado);
+
+    page = renovacao.page;
+
+    const segunda = await executarPasso5Ao18(
+      page,
+      cnpjFormatado,
+      async () => {
+        console.log("[INFO] Gerando novo PDF com o número atual: " + ESTADO.numeroAtual);
+        return await consultarReceitaFederal(
+          ESTADO.context,
+          cnpjFormatado,
+          formatarTelefone(ESTADO.numeroAtual)
+        ).then((r) => r.pdfPath);
+      },
+      { trocarNumeroNoPasso5: false }
+    );
+
+    page = segunda;
+
+    await clicarEnviarSMS(page);
+
+    const segundaSMS = await tratarCodigoSMS(
+      ESTADO.context,
+      page,
+      ESTADO.paginaVirtual || null,
+      ESTADO.linhaNumero || null
+    );
+
+    page = segundaSMS.page;
+
+    if (!segundaSMS.codigo) {
+      console.log("[WARN] Código SMS não recebido na segunda passagem. Encerrando.");
+      return page;
+    }
   }
 
   await tratarRecaptchaVerify(page);
@@ -5305,6 +5340,49 @@ async function clicarEnviarSMS(page) {
   await aguardar(page, 2000);
 }
 
+// Clica no Cancelar da linha do número virtual. Retorna true se clicou.
+async function cancelarNumeroVirtual(virtual, linha) {
+  const alvos = [];
+  if (linha) alvos.push(linha.locator('button[data-tour="cancel-button"]'));
+  alvos.push(virtual.locator('button[data-tour="cancel-button"]'));
+  alvos.push(virtual.locator('button').filter({ hasText: /Cancelar/i }));
+
+  for (const alvoBase of alvos) {
+    const botao = alvoBase.first();
+    const apareceu = await botao
+      .waitFor({ state: "visible", timeout: 8000 })
+      .then(() => true)
+      .catch(() => false);
+    if (!apareceu) continue;
+
+    await botao.scrollIntoViewIfNeeded().catch(() => {});
+    await botao.click({ force: true, timeout: 15000 }).catch(async () => {
+      const caixa = await botao.boundingBox().catch(() => null);
+      if (caixa) {
+        await virtual.mouse
+          .click(caixa.x + caixa.width / 2, caixa.y + caixa.height / 2)
+          .catch(() => {});
+      }
+    });
+    await aguardar(virtual, 1200);
+
+    // Pode abrir um dialogo de confirmacao
+    const confirmar = virtual
+      .locator('div[role="button"], button')
+      .filter({ hasText: /^(sim|cancelar n[uú]mero|confirmar|ok)$/i })
+      .last();
+    if (await confirmar.isVisible().catch(() => false)) {
+      await confirmar.click({ force: true, timeout: 10000 }).catch(() => {});
+      await aguardar(virtual, 800);
+    }
+
+    console.log("[SUCESSO] Cancelar clicado!");
+    return true;
+  }
+
+  return false;
+}
+
 // ==========================================
 // ETAPA 20 - AGUARDAR CÓDIGO NO NÚMERO VIRTUAL
 // ==========================================
@@ -5448,33 +5526,9 @@ async function tratarCodigoSMS(context, page, paginaVirtual, linha = null) {
     await virtual.bringToFront().catch(() => {});
     await ativarAba(virtual);
 
-    const botaoCancelar = (linhaAtual
-      ? linhaAtual.locator('button[data-tour="cancel-button"]')
-      : virtual.locator('button[data-tour="cancel-button"]')
-    ).first();
+    const cancelou = await cancelarNumeroVirtual(virtual, linhaAtual);
 
-    const apareceuCancelar = await botaoCancelar.waitFor({
-      state: "visible",
-      timeout: 10000
-    }).then(() => true).catch(() => false);
-
-    if (apareceuCancelar) {
-      await botaoCancelar.scrollIntoViewIfNeeded().catch(() => {});
-      await botaoCancelar.click({ force: true, timeout: 15000 }).catch(() => {});
-      await aguardar(virtual, 1200);
-
-      // Pode abrir um dialogo de confirmacao
-      const botaoConfirmar = virtual
-        .locator('div[role="button"], button')
-        .filter({ hasText: /^(sim|cancelar n[uú]mero|confirmar|ok)$/i })
-        .last();
-      if (await botaoConfirmar.isVisible().catch(() => false)) {
-        await botaoConfirmar.click({ force: true, timeout: 10000 }).catch(() => {});
-        await aguardar(virtual, 800);
-      }
-
-      console.log("[SUCESSO] Cancelar clicado!");
-    } else {
+    if (!cancelou) {
       console.log("[INFO] Botão Cancelar não encontrado. URL:", virtual.url());
       await dumpEstado(virtual, "cancelar_nao_encontrado").catch(() => {});
     }
@@ -5823,43 +5877,9 @@ async function obterDDDDoFormulario(page) {
 // CONTINUAÇÃO PÓS-ETAPA 18
 // ==========================================
 
-async function executarContinuacao(page, context, cnpjFormatado) {
-
-  // ==========================================
-  // ETAPA 19 - ENVIAR SMS
-  // ==========================================
-
-  await clicarEnviarSMS(page);
-
-  // ==========================================
-  // ETAPA 20 - AGUARDAR CÓDIGO OU CANCELAR
-  // ==========================================
-
-  const resultadoSMS = await tratarCodigoSMS(
-    context,
-    page,
-    ESTADO.paginaVirtual || null,
-    ESTADO.linhaNumero || null
-  );
-
-  page = resultadoSMS.page;
-
-  // ==========================================
-  // ETAPA 21 - FECHAR / SIM, SAIR
-  // ==========================================
-
-
-  // Só fecha e segue se o código foi recebido e avançado (tratarCodigoSMS já tentou até receber)
-  if (!resultadoSMS.codigo) {
-    console.log("[WARN] Código SMS não recebido após novas tentativas. Encerrando sem fechar a verificação.");
-    return { page, verificacaoFinalizada: false };
-  }
-
-  await fecharVerificacao(page);
-
-  // ==========================================
-  // ETAPA 22 - INFORMAÇÕES DA EMPRESA
-  // ==========================================
+// Renova o numero virtual: fecha a verificacao, edita o telefone na BM,
+// gera outro numero, salva e reabre a verificacao. Retorna a pagina e o numero novo.
+async function renovarNumeroEReexecutar(page, context, cnpjFormatado) {
 
   console.log("\n==========================================");
   console.log("[ETAPA 22] INFORMAÇÕES DA EMPRESA");
@@ -6056,6 +6076,46 @@ async function executarContinuacao(page, context, cnpjFormatado) {
   // DESAFIO HUMANO / VERIFY (SE APARECER)
   await tratarRecaptchaVerify(page);
 
+  return { page, numero: ESTADO.numeroAtual };
+}
+
+async function executarContinuacao(page, context, cnpjFormatado) {
+
+  // ==========================================
+  // ETAPA 19 - ENVIAR SMS
+  // ==========================================
+
+  await clicarEnviarSMS(page);
+
+  // ==========================================
+  // ETAPA 20 - AGUARDAR CÓDIGO OU CANCELAR
+  // ==========================================
+
+  const resultadoSMS = await tratarCodigoSMS(
+    context,
+    page,
+    ESTADO.paginaVirtual || null,
+    ESTADO.linhaNumero || null
+  );
+
+  page = resultadoSMS.page;
+
+  // ==========================================
+  // ETAPA 21 - FECHAR / SIM, SAIR
+  // ==========================================
+
+
+  // Só fecha e segue se o código foi recebido e avançado (tratarCodigoSMS já tentou até receber)
+  if (!resultadoSMS.codigo) {
+    console.log("[WARN] Código SMS não recebido após novas tentativas. Encerrando sem fechar a verificação.");
+    return { page, verificacaoFinalizada: false };
+  }
+
+  await fecharVerificacao(page);
+
+  const renovacao = await renovarNumeroEReexecutar(page, context, cnpjFormatado);
+  page = renovacao.page;
+
   // ==========================================
   // ETAPAS 5 A 18 NOVAMENTE, COM NOVO PDF
   // ==========================================
@@ -6068,6 +6128,7 @@ async function executarContinuacao(page, context, cnpjFormatado) {
     page,
     cnpjFormatado,
     async () => {
+      console.log("[INFO] Gerando novo PDF com o número atual: " + ESTADO.numeroAtual);
       return await consultarReceitaFederal(
         context,
         cnpjFormatado,
